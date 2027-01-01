@@ -10,7 +10,7 @@ name = "youtube_manager_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
@@ -33,10 +33,12 @@ tokio = { version = "1", features = ["net"] }
 [profile.dev]
 debug = 0
 incremental = false
+# Lo strip automatico produce librerie non caricabili con gli strumenti Xcode recenti.
+strip = false
 
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = "s"
 panic = "abort"
-strip = true
+strip = false

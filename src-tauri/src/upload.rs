@@ -74,8 +74,8 @@ pub async fn send(path: &Path, url: Url, retry_base: Duration, mut progress: imp
         .map_err(|e| e.to_string())?;
     let mut file = File::open(path).await.map_err(|_| "Il file non è più leggibile.")?;
     let total = file.metadata().await.map_err(|e| e.to_string())?.len();
-    let (mut offset, mut failures, mut ask) = (0u64, 0u32, false);
-    progress(0, total);
+    // Si parte chiedendo lo stato: la stessa sessione può riprendere un invio fallito prima.
+    let (mut offset, mut failures, mut ask) = (0u64, 0u32, true);
 
     loop {
         let request = if ask {
@@ -139,7 +139,7 @@ mod tests {
         }
     }
 
-    /// Server che interrompe la connessione alla seconda richiesta, dopo averne salvato metà.
+    /// Server che interrompe la connessione alla terza richiesta (stato, blocco, blocco), dopo averne salvato metà.
     async fn flaky_server(total: usize) -> (Url, Arc<Mutex<Vec<u8>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
@@ -167,7 +167,7 @@ mod tests {
                     buf.extend_from_slice(&t[..k]);
                 }
                 let body = &buf[head..];
-                if n == 2 {
+                if n == 3 {
                     saved.lock().unwrap().extend_from_slice(&body[..body.len() / 2]);
                     continue; // connessione chiusa senza risposta
                 }
@@ -182,6 +182,8 @@ mod tests {
                 };
                 let reply = if have == total {
                     "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 12\r\n\r\n{\"id\":\"abc\"}".to_string()
+                } else if have == 0 {
+                    "HTTP/1.1 308 Resume\r\nconnection: close\r\ncontent-length: 0\r\n\r\n".to_string()
                 } else {
                     format!("HTTP/1.1 308 Resume\r\nconnection: close\r\nrange: bytes=0-{}\r\ncontent-length: 0\r\n\r\n", have - 1)
                 };

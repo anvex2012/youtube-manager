@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { decrypt, encrypt, randomToken, safeEqual, sha256 } from "./crypto.ts";
 import { GoogleClient, SCOPES, type VideoMeta } from "./google.ts";
+import { HOME, PRIVACY } from "./pages.ts";
 import { loadConfig, savePosts, saveVideos, syncChannel, withChannel } from "./sync.ts";
 import { ApiError, type Deps, type Profile, type Session } from "./types.ts";
 
@@ -102,6 +103,9 @@ export function createApp(deps: Deps) {
   app.notFound((c) => c.json({ error: "not_found", message: "Risorsa non trovata." }, 404));
 
   // ---- Rotte pubbliche ----
+
+  app.get("/about", (c) => c.text(HOME));
+  app.get("/privacy", (c) => c.text(PRIVACY));
 
   app.get("/status", async (c) => {
     const [r] = await db.query<{ n: number }>("select count(*)::int as n from profiles where role = 'admin'");

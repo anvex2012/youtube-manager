@@ -30,6 +30,15 @@ describe("accessi", () => {
     expect((await w.call("POST", "/setup", { ...ADMIN, email: "b@b.it", code: "codice-setup" })).status).toBe(409);
   });
 
+  it("mostra a chiunque home e privacy, richieste da Google", async () => {
+    const w = await world();
+    for (const p of ["/about", "/privacy"]) {
+      const r = await w.call("GET", p);
+      expect(r.status).toBe(200);
+      expect(r.data).toContain("YouTube Manager");
+    }
+  });
+
   it("richiede un accesso valido", async () => {
     const w = await world();
     await w.setup();

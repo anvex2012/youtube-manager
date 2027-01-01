@@ -50,6 +50,8 @@ export class FakeGoogle {
   revoked = false;
   analyticsDown = false;
   postsAllowed = true;
+  /** YouTube conferma la modifica ma continua per un po' a restituire i valori vecchi. */
+  staleReads = false;
   posts: any[] = [];
   lastPost: any = null;
   channelId = "UCtest";
@@ -125,7 +127,7 @@ export class FakeGoogle {
     if (url.pathname.endsWith("/videos")) {
       if (method === "PUT") {
         const b = this.lastUpdate = JSON.parse(init.body as string);
-        Object.assign(this.videos.find((v) => v.id === b.id)!, {
+        if (!this.staleReads) Object.assign(this.videos.find((v) => v.id === b.id)!, {
           title: b.snippet.title, description: b.snippet.description, tags: b.snippet.tags,
           privacy: b.status.privacyStatus, publishAt: b.status.publishAt,
         });

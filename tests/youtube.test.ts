@@ -161,6 +161,15 @@ describe("archivio e statistiche", () => {
     expect((await w.call("GET", "/videos", undefined, w.admin)).data).toEqual([]);
   });
 
+  it("mostra subito la modifica anche se YouTube restituisce ancora i dati vecchi", async () => {
+    const w = await connected();
+    w.google.add({ id: "a", title: "Vecchio" });
+    await w.call("POST", "/sync", {}, w.admin);
+    w.google.staleReads = true;
+    await w.call("PATCH", "/videos/a", { ...META, title: "Nuovo", privacy: "private" }, w.partner);
+    expect((await w.call("GET", "/videos", undefined, w.admin)).data[0]).toMatchObject({ title: "Nuovo", privacy: "private", tags: META.tags });
+  });
+
   it("scollega il canale e revoca il consenso", async () => {
     const w = await connected();
     await w.call("DELETE", "/admin/channel", undefined, w.admin);

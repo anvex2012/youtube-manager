@@ -339,7 +339,13 @@ export function createApp(deps: Deps) {
     const meta = metadata(await json(c), now());
     await withChannel(deps, async (google, token) => {
       await google.updateVideo(token, id, meta);
-      await saveVideos(db, await google.videos(token, [id]), now().toISOString().slice(0, 10));
+      // Subito dopo la modifica YouTube può restituire ancora i valori vecchi: valgono quelli appena salvati.
+      const saved = {
+        title: meta.title, description: meta.description, tags: meta.tags,
+        privacy: meta.publishAt ? "private" : meta.privacy, publishAt: meta.publishAt,
+      };
+      const videos = (await google.videos(token, [id])).map((v) => ({ ...v, ...saved }));
+      await saveVideos(db, videos, now().toISOString().slice(0, 10));
     });
     await audit(c.get("user"), "video.update", meta.title);
     return c.json({ ok: true });

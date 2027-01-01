@@ -1,0 +1,7 @@
+{
+  "imports": {
+    "hono": "npm:hono@^5.0.0",
+    "hono/cors": "npm:hono@^5.0.0/cors",
+    "postgres": "npm:postgres@^4.4.0"
+  }
+}

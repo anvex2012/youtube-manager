@@ -1,0 +1,437 @@
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { decrypt, encrypt, randomToken, safeEqual, sha256 } from "./crypto.ts";
+import { GoogleClient, SCOPES, type VideoMeta } from "./google.ts";
+import { loadConfig, saveVideos, syncChannel, withChannel } from "./sync.ts";
+import { ApiError, type Deps, type Profile, type Session } from "./types.ts";
+
+type Env = { Variables: { user: Profile } };
+type Body = Record<string, unknown>;
+
+const ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://localhost:1420"];
+const MAX_SIZE = 256 * 1024 ** 3;
+
+const bad = (message: string) => new ApiError(400, "invalid", message);
+
+function text(body: Body, key: string, label: string, max: number, min = 1): string {
+  const v = body[key];
+  if (typeof v !== "string") throw bad(`${label}: valore mancante.`);
+  const t = v.trim();
+  if (t.length < min) throw bad(min > 1 ? `${label}: servono almeno ${min} caratteri.` : `${label}: campo obbligatorio.`);
+  if (t.length > max) throw bad(`${label}: massimo ${max} caratteri.`);
+  return t;
+}
+
+function email(body: Body): string {
+  const e = text(body, "email", "Email", 254).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw bad("Email non valida.");
+  return e;
+}
+
+function password(body: Body, key = "password"): string {
+  const p = body[key];
+  if (typeof p !== "string" || p.length < 10) throw bad("La password deve avere almeno 10 caratteri.");
+  if (new TextEncoder().encode(p).length > 72) throw bad("La password è troppo lunga.");
+  return p;
+}
+
+function metadata(body: Body, now: Date): VideoMeta {
+  const title = text(body, "title", "Titolo", 100);
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  if (/[<>]/.test(title + description)) throw bad("Titolo e descrizione non possono contenere i caratteri < e >.");
+  if (new TextEncoder().encode(description).length > 5000) throw bad("Descrizione troppo lunga (massimo 5000 byte).");
+  if (!Array.isArray(body.tags) || body.tags.some((t) => typeof t !== "string")) throw bad("Tag non validi.");
+  const tags = [...new Set((body.tags as string[]).map((t) => t.trim()).filter(Boolean))];
+  // YouTube conta anche le virgole, più le virgolette per i tag con spazi.
+  if (tags.reduce((n, t) => n + t.length + 1 + (t.includes(" ") ? 2 : 0), -1) > 500) {
+    throw bad("I tag superano i 500 caratteri complessivi.");
+  }
+  if (!["public", "unlisted", "private"].includes(body.privacy as string)) throw bad("Visibilità non valida.");
+  let publishAt: string | null = null;
+  if (body.publishAt) {
+    const d = new Date(body.publishAt as string);
+    if (isNaN(d.getTime())) throw bad("Data di pubblicazione non valida.");
+    if (d <= now) throw bad("La data di pubblicazione deve essere nel futuro.");
+    publishAt = d.toISOString();
+  }
+  return { title, description, tags, privacy: body.privacy as VideoMeta["privacy"], publishAt, madeForKids: body.madeForKids === true };
+}
+
+const publicSession = (s: Session, p: Profile) => ({
+  accessToken: s.accessToken, refreshToken: s.refreshToken, expiresAt: s.expiresAt,
+  user: { id: p.user_id, name: p.name, email: p.email, role: p.role },
+});
+
+const VIDEO_COLUMNS = `v.video_id as id, v.title, v.description, v.tags, v.privacy, v.publish_at as "publishAt",
+  v.published_at as "publishedAt", v.thumbnail, v.duration_s as "durationS", v.is_short as "isShort",
+  v.views::float8 as views, v.likes::float8 as likes, v.comments::float8 as comments, p.name as "uploadedBy"`;
+
+export function createApp(deps: Deps) {
+  const { db, auth } = deps;
+  const now = () => deps.now?.() ?? new Date();
+  const redirectUri = `${deps.publicUrl}/oauth/callback`;
+  const app = new Hono<Env>().basePath("/api");
+
+  const audit = (user: Profile | null, action: string, target: string | null = null) =>
+    db.query("insert into audit_log (user_id, user_name, action, target) values ($1, $2, $3, $4)",
+      [user?.user_id ?? null, user?.name ?? "Sistema", action, target]);
+
+  const profileOf = async (id: string) =>
+    (await db.query<Profile>("select user_id, email, name, role, active from profiles where user_id = $1", [id]))[0];
+
+  const json = async (c: { req: { json(): Promise<unknown> } }): Promise<Body> => {
+    const b = await c.req.json().catch(() => null);
+    if (!b || typeof b !== "object" || Array.isArray(b)) throw bad("Richiesta non valida.");
+    return b as Body;
+  };
+
+  app.use("*", cors({ origin: ORIGINS, allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE"], maxAge: 3600 }));
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("cache-control", "no-store");
+  });
+
+  app.onError((e, c) => {
+    if (e instanceof ApiError) return c.json({ error: e.code, message: e.message }, e.status);
+    console.error("Errore interno:", e instanceof Error ? e.message : "sconosciuto");
+    return c.json({ error: "internal", message: "Errore interno del server." }, 500);
+  });
+  app.notFound((c) => c.json({ error: "not_found", message: "Risorsa non trovata." }, 404));
+
+  // ---- Rotte pubbliche ----
+
+  app.get("/status", async (c) => {
+    const [r] = await db.query<{ n: number }>("select count(*)::int as n from profiles where role = 'admin'");
+    return c.json({ needsSetup: r.n === 0 });
+  });
+
+  app.post("/setup", async (c) => {
+    const b = await json(c);
+    const [r] = await db.query<{ n: number }>("select count(*)::int as n from profiles where role = 'admin'");
+    if (r.n > 0) throw new ApiError(409, "already_setup", "L'amministratore esiste già.");
+    if (!deps.setupCode || !(await safeEqual(String(b.code ?? ""), deps.setupCode))) {
+      throw new ApiError(403, "bad_code", "Codice di configurazione errato.");
+    }
+    const user = { email: email(b), name: text(b, "name", "Nome", 60), password: password(b) };
+    const id = await auth.createUser(user.email, user.password);
+    try {
+      // L'indice univoco sul ruolo impedisce un secondo amministratore anche con richieste simultanee.
+      await db.query("insert into profiles (user_id, email, name, role) values ($1, $2, $3, 'admin')", [id, user.email, user.name]);
+    } catch (e) {
+      await auth.deleteUser(id);
+      throw e;
+    }
+    const session = await auth.login(user.email, user.password);
+    if (!session) throw new ApiError(502, "auth_error", "Account creato. Accedi con le tue credenziali.");
+    const profile = await profileOf(id);
+    await audit(profile, "setup");
+    return c.json(publicSession(session, profile));
+  });
+
+  const openSession = async (session: Session | null, message: string) => {
+    if (!session) throw new ApiError(401, "unauthorized", message);
+    const profile = await profileOf(session.userId);
+    if (!profile?.active) throw new ApiError(403, "revoked", "Accesso non autorizzato. Contatta l'amministratore.");
+    return publicSession(session, profile);
+  };
+
+  app.post("/auth/login", async (c) => {
+    const b = await json(c);
+    return c.json(await openSession(await auth.login(email(b), String(b.password ?? "")), "Email o password errati."));
+  });
+
+  app.post("/auth/refresh", async (c) => {
+    const b = await json(c);
+    return c.json(await openSession(await auth.refresh(String(b.refreshToken ?? "")), "Sessione scaduta. Accedi di nuovo."));
+  });
+
+  app.post("/cron/sync", async (c) => {
+    if (!deps.cronSecret || !(await safeEqual(c.req.header("x-cron-secret") ?? "", deps.cronSecret))) {
+      throw new ApiError(401, "unauthorized", "Non autorizzato.");
+    }
+    const [ch] = await db.query<{ needs_reconnect: boolean }>("select needs_reconnect from channel");
+    if (!ch || ch.needs_reconnect) return c.json({ skipped: true });
+    await syncChannel(deps);
+    return c.json({ ok: true });
+  });
+
+  // Supabase serve l'HTML delle funzioni come testo: la pagina finale è volutamente testo semplice.
+  app.get("/oauth/callback", async (c) => {
+    const done = (message: string, status: 200 | 400 = 200) =>
+      c.text(`YouTube Manager\n\n${message}\nPuoi chiudere questa scheda e tornare all'app.`, status);
+    const state = c.req.query("state");
+    if (!state) return done("Richiesta non valida.", 400);
+    const [s] = await db.query<{ verifier_enc: string; user_id: string }>(
+      `delete from oauth_states where state_hash = $1 and expires_at > $2::text::timestamptz returning verifier_enc, user_id`,
+      [await sha256(state), now().toISOString()]);
+    if (!s) return done("Collegamento scaduto o già usato. Riprova dall'app.", 400);
+    const admin = await profileOf(s.user_id);
+    if (!admin?.active || admin.role !== "admin") return done("Operazione non autorizzata.", 400);
+    const code = c.req.query("code");
+    if (!code) return done("Autorizzazione annullata. Il canale non è stato collegato.", 400);
+    try {
+      const google = new GoogleClient(deps.fetch);
+      const t = await google.exchange(
+        await loadConfig(deps), code, await decrypt(s.verifier_enc, deps.encryptionKey, "oauth_verifier"), redirectUri);
+      if (!SCOPES.every((x) => t.scopes.includes(x))) {
+        return done("Permessi incompleti: ripeti il collegamento e seleziona tutte le autorizzazioni richieste.", 400);
+      }
+      if (!t.refreshToken) return done("Google non ha fornito un accesso duraturo. Riprova dall'app.", 400);
+      const info = await google.channel(t.accessToken);
+      await db.query(`
+        insert into channel (channel_id, title, thumbnail, uploads_playlist, refresh_token_enc, subscribers, total_views, video_count)
+        values ($1, $2, $3, $4, $5, $6, $7, $8)
+        on conflict (id) do update set channel_id = excluded.channel_id, title = excluded.title, thumbnail = excluded.thumbnail,
+          uploads_playlist = excluded.uploads_playlist, refresh_token_enc = excluded.refresh_token_enc,
+          subscribers = excluded.subscribers, total_views = excluded.total_views, video_count = excluded.video_count,
+          needs_reconnect = false, last_sync_error = null, last_synced_at = null`,
+        [info.id, info.title, info.thumbnail, info.uploadsPlaylist,
+          await encrypt(t.refreshToken, deps.encryptionKey, "refresh_token"), info.subscribers, info.views, info.videoCount]);
+      await audit(admin, "channel.connect", info.title);
+      return done(`Canale "${info.title}" collegato.`);
+    } catch (e) {
+      if (e instanceof ApiError) return done(e.code === "needs_reconnect" ? "Google ha rifiutato il codice. Riprova dall'app." : e.message, 400);
+      throw e;
+    }
+  });
+
+  // ---- Da qui in poi serve un account attivo ----
+
+  app.use("*", async (c, next) => {
+    const token = /^Bearer (.+)$/.exec(c.req.header("authorization") ?? "")?.[1];
+    const id = token ? await auth.verify(token) : null;
+    if (!id) throw new ApiError(401, "unauthorized", "Sessione scaduta. Accedi di nuovo.");
+    const profile = await profileOf(id);
+    if (!profile?.active) throw new ApiError(403, "revoked", "Accesso non autorizzato. Contatta l'amministratore.");
+    c.set("user", profile);
+    await next();
+  });
+
+  const adminOnly = (user: Profile) => {
+    if (user.role !== "admin") throw new ApiError(403, "forbidden", "Operazione riservata all'amministratore.");
+  };
+  app.use("/admin/*", async (c, next) => {
+    adminOnly(c.get("user"));
+    await next();
+  });
+
+  app.post("/me/password", async (c) => {
+    const b = await json(c);
+    const user = c.get("user");
+    const next = password(b, "newPassword");
+    if (!(await auth.login(user.email, String(b.currentPassword ?? "")))) throw bad("La password attuale non è corretta.");
+    await auth.setPassword(user.user_id, next);
+    await audit(user, "password.change");
+    return c.json({ ok: true });
+  });
+
+  app.get("/dashboard", async (c) => {
+    const days = Number(c.req.query("days") ?? 28);
+    if (![7, 28, 90].includes(days)) throw bad("Periodo non valido.");
+    const [channel] = await db.query<Body & { id: string }>(`
+      select channel_id as id, title, thumbnail, subscribers::float8 as subscribers, total_views::float8 as "totalViews",
+        video_count as "videoCount", needs_reconnect as "needsReconnect", last_synced_at as "lastSyncedAt",
+        last_sync_error as "lastSyncError" from channel`);
+    if (!channel) return c.json({ channel: null });
+    // Il periodo termina all'ultimo giorno fornito da YouTube (circa 2 giorni di ritardo).
+    const rows = await db.query<{ day: string; current: boolean; views: number; likes: number; comments: number; minutes: number; subs: number }>(`
+      with last as (select max(day) as d from channel_daily where channel_id = $1)
+      select day::text as day, day > last.d - $2::int as current, views::float8 as views, likes::float8 as likes,
+        comments::float8 as comments, minutes_watched::float8 as minutes, subscribers_gained::float8 as subs
+      from channel_daily, last where channel_id = $1 and day > last.d - 2 * $2::int order by day`, [channel.id, days]);
+    const sum = (list: typeof rows) => list.reduce(
+      (a, r) => ({ views: a.views + r.views, likes: a.likes + r.likes, comments: a.comments + r.comments, minutes: a.minutes + r.minutes, subs: a.subs + r.subs }),
+      { views: 0, likes: 0, comments: 0, minutes: 0, subs: 0 });
+    const current = rows.filter((r) => r.current), previous = rows.filter((r) => !r.current);
+    const [totals] = await db.query(`
+      select coalesce(sum(likes), 0)::float8 as likes, coalesce(sum(comments), 0)::float8 as comments
+      from videos where channel_id = $1 and deleted_at is null`, [channel.id]);
+    const top = await db.query(`
+      select ${VIDEO_COLUMNS} from videos v left join profiles p on p.user_id = v.uploaded_by
+      where v.channel_id = $1 and v.deleted_at is null order by v.views desc limit 5`, [channel.id]);
+    return c.json({
+      channel, totals, top,
+      period: sum(current),
+      // Confronto solo con un periodo precedente completo, altrimenti la variazione inganna.
+      previous: previous.length === days ? sum(previous) : null,
+      series: current.map(({ current: _, ...r }) => r),
+    });
+  });
+
+  app.get("/videos", async (c) => c.json(await db.query(`
+    select ${VIDEO_COLUMNS} from videos v join channel ch on ch.channel_id = v.channel_id
+    left join profiles p on p.user_id = v.uploaded_by where v.deleted_at is null order by v.published_at desc`)));
+
+  app.get("/videos/:id/history", async (c) => c.json(await db.query(`
+    select day::text as day, views::float8 as views, likes::float8 as likes, comments::float8 as comments
+    from video_daily where video_id = $1 order by day desc limit 90`, [c.req.param("id")]).then((r) => r.reverse())));
+
+  const ownVideo = async (id: string) => {
+    const [v] = await db.query<{ title: string }>(`
+      select v.title from videos v join channel ch on ch.channel_id = v.channel_id
+      where v.video_id = $1 and v.deleted_at is null`, [id]);
+    if (!v) throw new ApiError(404, "not_found", "Video non trovato.");
+    return v;
+  };
+
+  app.patch("/videos/:id", async (c) => {
+    const id = c.req.param("id");
+    await ownVideo(id);
+    const meta = metadata(await json(c), now());
+    await withChannel(deps, async (google, token) => {
+      await google.updateVideo(token, id, meta);
+      await saveVideos(db, await google.videos(token, [id]), now().toISOString().slice(0, 10));
+    });
+    await audit(c.get("user"), "video.update", meta.title);
+    return c.json({ ok: true });
+  });
+
+  app.delete("/videos/:id", async (c) => {
+    adminOnly(c.get("user"));
+    const id = c.req.param("id");
+    const video = await ownVideo(id);
+    await withChannel(deps, async (google, token) => {
+      await google.deleteVideo(token, id).catch((e) => {
+        // Già eliminato da YouTube Studio: basta allineare l'archivio.
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      });
+    });
+    await db.query("update videos set deleted_at = now() where video_id = $1", [id]);
+    await audit(c.get("user"), "video.delete", video.title);
+    return c.json({ ok: true });
+  });
+
+  app.post("/uploads", async (c) => {
+    const b = await json(c);
+    const meta = metadata(b, now());
+    const [size, width, height, duration] = ["size", "width", "height", "durationS"].map((k) => Number(b[k]));
+    if (!Number.isInteger(size) || size <= 0 || size > MAX_SIZE) throw bad("Dimensione del file non valida.");
+    if (b.mime !== "video/mp4" && b.mime !== "video/quicktime") throw bad("Formato non supportato: usa MP4 o MOV.");
+    if (!(width > 0 && height > 0) || width > height) throw bad("Uno Short deve essere verticale o quadrato.");
+    if (!(duration > 0) || duration > 180) throw bad("Uno Short può durare al massimo 3 minuti.");
+    const user = c.get("user");
+    const uploadUrl = await withChannel(deps, (google, token) => google.startUpload(token, meta, size, b.mime as string));
+    const [u] = await db.query<{ id: string }>(
+      "insert into uploads (user_id, title) values ($1, $2) returning id", [user.user_id, meta.title]);
+    return c.json({ id: u.id, uploadUrl });
+  });
+
+  app.post("/uploads/:id/complete", async (c) => {
+    const id = c.req.param("id");
+    const videoId = text(await json(c), "videoId", "Video", 20);
+    const user = c.get("user");
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new ApiError(404, "not_found", "Upload non trovato.");
+    const [u] = await db.query<{ title: string; video_id: string | null; created_at: Date }>(
+      "select title, video_id, created_at from uploads where id = $1 and user_id = $2", [id, user.user_id]);
+    if (!u) throw new ApiError(404, "not_found", "Upload non trovato.");
+    if (u.video_id) {
+      if (u.video_id === videoId) return c.json({ ok: true });
+      throw new ApiError(409, "already_completed", "Upload già completato.");
+    }
+    await withChannel(deps, async (google, token, channel) => {
+      const [v] = await google.videos(token, [videoId]);
+      if (!v) throw new ApiError(409, "processing", "YouTube sta ancora registrando il video.");
+      if (v.channelId !== channel.channel_id || new Date(v.publishedAt).getTime() < new Date(u.created_at).getTime() - 300_000) {
+        throw bad("Il video non corrisponde a questo upload.");
+      }
+      const claimed = await db.query(`
+        update uploads set video_id = $2, completed_at = now()
+        where id = $1 and not exists (select 1 from uploads where video_id = $2) returning id`, [id, videoId]);
+      if (!claimed.length) throw new ApiError(409, "already_completed", "Video già registrato.");
+      await saveVideos(db, [{ ...v, isShort: true }], now().toISOString().slice(0, 10));
+    });
+    await audit(user, "video.upload", u.title);
+    return c.json({ ok: true });
+  });
+
+  app.post("/sync", async (c) => {
+    const [ch] = await db.query<{ last_synced_at: Date | null }>("select last_synced_at from channel");
+    if (ch?.last_synced_at && now().getTime() - new Date(ch.last_synced_at).getTime() < 60_000) return c.json({ ok: true });
+    await syncChannel(deps);
+    return c.json({ ok: true });
+  });
+
+  // ---- Solo amministratore ----
+
+  app.get("/admin/settings", async (c) => {
+    const [g] = await db.query<{ client_id: string; updated_at: Date }>("select client_id, updated_at from google_config");
+    const [ch] = await db.query(`select title, thumbnail, needs_reconnect as "needsReconnect" from channel`);
+    return c.json({
+      google: g ? { clientId: g.client_id, updatedAt: g.updated_at } : null,
+      channel: ch ?? null, redirectUri,
+    });
+  });
+
+  app.put("/admin/google", async (c) => {
+    const b = await json(c);
+    const clientId = text(b, "clientId", "Client ID", 200);
+    if (!clientId.endsWith(".apps.googleusercontent.com")) throw bad("Il Client ID deve terminare con .apps.googleusercontent.com.");
+    const secret = text(b, "clientSecret", "Client Secret", 200);
+    await db.query(`
+      insert into google_config (client_id, client_secret_enc) values ($1, $2)
+      on conflict (id) do update set client_id = excluded.client_id, client_secret_enc = excluded.client_secret_enc, updated_at = now()`,
+      [clientId, await encrypt(secret, deps.encryptionKey, "client_secret")]);
+    await audit(c.get("user"), "google.configure");
+    return c.json({ ok: true });
+  });
+
+  app.post("/admin/oauth/start", async (c) => {
+    const cfg = await loadConfig(deps);
+    const state = randomToken(), verifier = randomToken();
+    await db.query("delete from oauth_states where expires_at < $1::text::timestamptz", [now().toISOString()]);
+    await db.query(
+      "insert into oauth_states (state_hash, verifier_enc, user_id, expires_at) values ($1, $2, $3, $4::text::timestamptz)",
+      [await sha256(state), await encrypt(verifier, deps.encryptionKey, "oauth_verifier"), c.get("user").user_id,
+        new Date(now().getTime() + 600_000).toISOString()]);
+    return c.json({ url: new GoogleClient(deps.fetch).authUrl(cfg.clientId, redirectUri, state, await sha256(verifier)) });
+  });
+
+  app.delete("/admin/channel", async (c) => {
+    const [ch] = await db.query<{ title: string; refresh_token_enc: string }>("delete from channel returning title, refresh_token_enc");
+    if (ch) {
+      // Il token locale è già eliminato: se Google non risponde, lo scollegamento resta valido.
+      await new GoogleClient(deps.fetch).revoke(await decrypt(ch.refresh_token_enc, deps.encryptionKey, "refresh_token")).catch(() => {});
+      await audit(c.get("user"), "channel.disconnect", ch.title);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.get("/admin/users", async (c) => c.json(await db.query(
+    `select user_id as id, name, email, role, active, created_at as "createdAt" from profiles order by role, created_at`)));
+
+  app.post("/admin/users", async (c) => {
+    const b = await json(c);
+    const user = { email: email(b), name: text(b, "name", "Nome", 60), password: password(b) };
+    const id = await auth.createUser(user.email, user.password);
+    try {
+      await db.query("insert into profiles (user_id, email, name, role) values ($1, $2, $3, 'collaborator')", [id, user.email, user.name]);
+    } catch (e) {
+      await auth.deleteUser(id);
+      throw e;
+    }
+    await audit(c.get("user"), "user.create", user.name);
+    return c.json({ id }, 201);
+  });
+
+  app.patch("/admin/users/:id", async (c) => {
+    const b = await json(c);
+    const id = c.req.param("id");
+    const target = /^[0-9a-f-]{36}$/.test(id) ? await profileOf(id) : undefined;
+    if (!target) throw new ApiError(404, "not_found", "Account non trovato.");
+    if (target.role === "admin") throw bad("L'account amministratore non può essere modificato da qui.");
+    if (b.password !== undefined) {
+      await auth.setPassword(id, password(b));
+      await audit(c.get("user"), "user.password", target.name);
+    }
+    if (typeof b.active === "boolean" && b.active !== target.active) {
+      await db.query("update profiles set active = $2 where user_id = $1", [id, b.active]);
+      await audit(c.get("user"), b.active ? "user.enable" : "user.disable", target.name);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.get("/admin/audit", async (c) => c.json(await db.query(
+    `select id::float8 as id, user_name as "userName", action, target, at from audit_log order by id desc limit 100`)));
+
+  return app;
+}

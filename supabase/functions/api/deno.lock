@@ -1,0 +1,21 @@
+{
+  "version": "5",
+  "specifiers": {
+    "npm:hono@5": "5.0.7",
+    "npm:postgres@^4.4.0": "4.4.0"
+  },
+  "npm": {
+    "hono@5.0.7": {
+      "integrity": "sha512-YZ0M/t5liB3gN9ik2qzVucEixBVRT/Yv3RL4WrQH+LHD1Bkxk3GKaHJ+eAj+4LtLq+2rA1Ce2tsaO2pNW3e5nQ=="
+    },
+    "postgres@4.4.0": {
+      "integrity": "sha512-OR7jbRWqjJO0XIKDPkNF7la2bG0ANYGYsrdOsU/CuaPmU+ACp8KsUrlrRlXA6BghcImnLswCI3NZABcdguKs6w=="
+    }
+  },
+  "workspace": {
+    "dependencies": [
+      "npm:hono@5",
+      "npm:postgres@^4.4.0"
+    ]
+  }
+}

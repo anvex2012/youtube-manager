@@ -1,0 +1,13 @@
+project_id = "youtube-manager"
+
+[db]
+major_version = 17
+
+[auth]
+# Gli account li crea solo l'amministratore dall'app.
+enable_signup = false
+
+# L'autenticazione è gestita dalla funzione stessa: login, callback OAuth e cron arrivano senza JWT.
+[functions.api]
+verify_jwt = false
+import_map = "./functions/api/deno.json"

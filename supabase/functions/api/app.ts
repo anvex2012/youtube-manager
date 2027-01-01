@@ -62,7 +62,7 @@ function metadata(body: Body, now: Date): VideoMeta {
 
 const publicSession = (s: Session, p: Profile) => ({
   accessToken: s.accessToken, refreshToken: s.refreshToken, expiresAt: s.expiresAt,
-  user: { id: p.user_id, name: p.name, email: p.email, role: p.role },
+  user: { id: p.user_id, name: p.name, role: p.role },
 });
 
 const VIDEO_COLUMNS = `v.video_id as id, v.title, v.description, v.tags, v.privacy, v.publish_at as "publishAt",
@@ -506,7 +506,7 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/admin/users", async (c) => c.json(await db.query(
-    `select user_id as id, name, email, role, active, created_at as "createdAt" from profiles order by role, created_at`)));
+    `select user_id as id, name, case when role = 'admin' then null else email end as email, role, active, created_at as "createdAt" from profiles order by role, created_at`)));
 
   app.post("/admin/users", async (c) => {
     const b = await json(c);

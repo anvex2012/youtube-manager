@@ -2,7 +2,7 @@ import { platform, session as store } from "./native";
 
 const BASE: string = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? "http://localhost:8787/api" : "");
 
-export interface User { id: string; name: string; email: string; role: "admin" | "collaborator" }
+export interface User { id: string; name: string; role: "admin" | "collaborator" }
 interface Session { accessToken: string; refreshToken: string; expiresAt: number; user: User }
 
 export interface Video {
@@ -29,7 +29,7 @@ export interface Settings {
 export interface Post {
   id: string; text: string; images: number; likes: number; comments: number; publishedAt: string; createdBy: string | null;
 }
-export interface Account extends User { active: boolean; createdAt: string }
+export interface Account extends User { email: string | null; active: boolean; createdAt: string }
 export interface AuditEntry { id: number; userName: string; action: string; target: string | null; at: string }
 
 export class ApiError extends Error {

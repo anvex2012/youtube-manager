@@ -132,6 +132,17 @@ describe("accessi", () => {
     expect((await from("1.1.1.1", ADMIN)).status).toBe(200);
   });
 
+  it("non restituisce mai l'email personale dell'amministratore", async () => {
+    const w = await world();
+    const admin = await w.setup();
+    const { token } = await w.addPartner(admin);
+    await w.call("POST", "/auth/login", ADMIN);
+    for (const p of ["/admin/users", "/admin/settings", "/admin/audit", "/dashboard"]) await w.call("GET", p, undefined, admin);
+    for (const p of ["/dashboard", "/videos", "/posts"]) await w.call("GET", p, undefined, token);
+    expect(w.bodies.join()).not.toContain(ADMIN.email);
+    expect(w.bodies.join()).toContain(PARTNER.email);
+  });
+
   it("cambia la password solo conoscendo quella attuale", async () => {
     const w = await world();
     const { token } = await w.addPartner(await w.setup());

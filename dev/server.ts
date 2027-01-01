@@ -2,18 +2,12 @@
  * Backend dimostrativo: la vera API con database in memoria e Google simulato.
  * Nessun dato reale, nulla viene pubblicato. Avvio: npm run demo, poi npm run dev.
  */
-import { existsSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { ADMIN, CHANNEL, PARTNER, SECRETS, world } from "../tests/fakes.ts";
 
 const PORT = 8787;
-// Email proprie per la prova, facoltative: .env.demo con DEMO_ADMIN_EMAIL e DEMO_CHANNEL_EMAIL (ignorato da Git).
-if (existsSync(".env.demo")) process.loadEnvFile(".env.demo");
-const channelEmail = process.env.DEMO_CHANNEL_EMAIL ?? CHANNEL;
-Object.assign(ADMIN, { email: process.env.DEMO_ADMIN_EMAIL ?? ADMIN.email, channelEmail });
-Object.assign(PARTNER, { channelEmail });
 const w = await world({ publicUrl: `http://localhost:${PORT}/api` });
 const { google } = w;
 // --no-posts riproduce un progetto che Google non ha ancora abilitato ai post.
@@ -46,7 +40,9 @@ for (let i = 182; i >= 2; i--) {
   google.days.push([new Date(now - i * DAY).toISOString().slice(0, 10), views, Math.round(views * 0.06), Math.round(views * 0.004), Math.round(views * 0.41), Math.round(views * 0.005)]);
 }
 
-if (!process.argv.includes("--empty")) {
+// --first-run: account e password li crea chi prova; poi il canale dimostrativo si collega da solo.
+const firstRun = process.argv.includes("--first-run");
+if (!firstRun && !process.argv.includes("--empty")) {
   const admin = await w.setup();
   await w.addPartner(admin);
   await w.connect(admin);
@@ -68,13 +64,18 @@ server.put("/fake-upload", async (c) => {
 });
 server.all("/api/*", async (c) => {
   const res = await w.app.fetch(c.req.raw);
+  if (firstRun && res.ok && c.req.path === "/api/setup") {
+    const { accessToken } = await res.clone().json();
+    await w.connect(accessToken);
+    await w.call("POST", "/sync", {}, accessToken);
+  }
   console.log(c.req.method, c.req.path, res.status, c.req.header("origin") ?? "");
   return res;
 });
 serve({ fetch: server.fetch, port: PORT, hostname: "localhost" });
 console.log(`Backend dimostrativo su http://localhost:${PORT}/api
-Email del canale: ${channelEmail}
+Email del canale: ${CHANNEL}
 Amministratore:   ${ADMIN.email} / ${ADMIN.password}   (versione Mac)
 Socio:            ${PARTNER.email} / ${PARTNER.password}   (versione Windows: VITE_EDITION=windows npm run tauri dev)
-Codice di configurazione (con --empty): codice-setup
+Codice di configurazione (con --empty o --first-run): codice-setup
 Client Secret accettato: ${SECRETS.client}`);

@@ -134,7 +134,7 @@ function Accounts({ channelEmail }: { channelEmail: string }) {
     onSuccess: (r) => done({ kind: "created", ...r })(),
   });
   const reset = useMutation({
-    mutationFn: async (u: Account) => { const password = newPassword(); await api("PATCH", `/admin/users/${u.id}`, { password }); return { email: u.email, password }; },
+    mutationFn: async (u: Account) => { const password = newPassword(); await api("PATCH", `/admin/users/${u.id}`, { password }); return { email: u.email ?? "", password }; },
     onSuccess: (r) => done({ kind: "created", ...r })(),
   });
   const active = useMutation({ mutationFn: (b: { id: string; active: boolean }) => api("PATCH", `/admin/users/${b.id}`, { active: b.active }), onSuccess: done(null) });
@@ -147,7 +147,7 @@ function Accounts({ channelEmail }: { channelEmail: string }) {
         <ul className="accounts">
           {q.data?.map((u) => (
             <li key={u.id}>
-              <div><strong>{u.name}</strong><small>{u.email}</small></div>
+              <div><strong>{u.name}</strong>{u.email && <small>{u.email}</small>}</div>
               <span className={`status ${u.active ? "public" : "private"}`}>{u.role === "admin" ? "Amministratore" : u.active ? "Socio" : "Accesso revocato"}</span>
               {u.role !== "admin" && <div className="row">
                 {u.active && <Button kind="ghost" onClick={() => setDialog({ kind: "password", user: u })}>Nuova password</Button>}

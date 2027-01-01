@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "YouTube Manager",
+  "version": "../package.json",
+  "identifier": "com.youtubemanager.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "title": "YouTube Manager", "width": 1240, "height": 820, "minWidth": 900, "minHeight": 620, "theme": "Dark", "backgroundColor": "#0e0f11" }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: https://i.ytimg.com https://*.ggpht.com https://*.googleusercontent.com; media-src asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost https://*.supabase.co; object-src 'none'; frame-src 'none'; base-uri 'none'",
+      "devCsp": null,
+      "assetProtocol": { "enable": true, "scope": [] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "category": "Video"
+  }
+}

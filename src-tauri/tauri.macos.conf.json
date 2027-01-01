@@ -1,0 +1,8 @@
+{
+  "app": {
+    "windows": [
+      { "title": "YouTube Manager", "width": 1240, "height": 820, "minWidth": 900, "minHeight": 620, "theme": "Dark", "backgroundColor": "#0e0f11", "titleBarStyle": "Overlay", "hiddenTitle": true }
+    ]
+  },
+  "bundle": { "targets": ["app", "dmg"], "macOS": { "minimumSystemVersion": "12.0", "signingIdentity": "-" } }
+}

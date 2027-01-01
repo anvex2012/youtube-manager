@@ -126,6 +126,21 @@ describe("accessi", () => {
     expect((await w.call("POST", "/auth/refresh", { refreshToken, platform: "windows" })).status).toBe(200);
   });
 
+  it("apre Android ai soci ma non all'amministratore", async () => {
+    const w = await world();
+    expect((await w.call("POST", "/setup", { ...ADMIN, platform: "android", code: "codice-setup" })).status).toBe(403);
+    const admin = await w.setup();
+    const { id } = await w.addPartner(admin);
+    const session = (await w.call("POST", "/auth/login", { ...PARTNER, platform: "android" })).data;
+    expect(session.user).toMatchObject({ id, role: "collaborator" });
+    expect((await w.call("POST", "/auth/login", { ...PARTNER, platform: "android", channelEmail: "altro@example.com" })).status).toBe(401);
+    expect((await w.call("POST", "/auth/refresh", { refreshToken: session.refreshToken, platform: "android" })).status).toBe(200);
+    expect((await w.call("POST", "/auth/login", { ...ADMIN, platform: "android" })).status).toBe(401);
+    expect((await w.call("POST", "/auth/check", { ...ADMIN, platform: "android" })).data.error).toBe("wrong_edition");
+    const own = (await w.call("POST", "/auth/login", ADMIN)).data;
+    expect((await w.call("POST", "/auth/refresh", { refreshToken: own.refreshToken, platform: "android" })).data.error).toBe("wrong_edition");
+  });
+
   it("accetta più soci e revoca uno senza toccare gli altri", async () => {
     const w = await world();
     const admin = await w.setup();

@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Chiave di firma e password: mai su GitHub.
+signing/

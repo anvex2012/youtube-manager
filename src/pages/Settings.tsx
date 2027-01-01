@@ -26,14 +26,15 @@ function newPassword(): string {
 /** Messaggio pronto da inviare al socio: download e dati di accesso. */
 const invite = (channelEmail: string, password: string) => `YouTube Manager: il tuo accesso
 
-1. Scarica il file .exe da https://github.com/anvex2012/youtube-manager/releases/latest e aprilo sul PC Windows.
-   Se Windows mostra un avviso, premi "Ulteriori informazioni" e poi "Esegui comunque".
-2. Apri YouTube Manager Soci e inserisci:
+1. Apri https://github.com/anvex2012/youtube-manager/releases/latest dal dispositivo che vuoi usare e scarica:
+   - Telefono Android: il file .apk. Aprilo e consenti l'installazione da questa fonte.
+   - PC Windows: il file .exe. Se compare un avviso, premi "Ulteriori informazioni" e poi "Esegui comunque".
+2. Apri YouTube Manager e inserisci:
    Email del canale: ${channelEmail}
    Password: ${password}
 3. Premi Accedi. Non devi entrare in Google.
 
-La password è solo tua: non condividerla.`;
+Puoi usare sia il telefono sia il PC con gli stessi dati. La password è solo tua: non condividerla.`;
 
 function CopyButton({ text, label, children = "Copia" }: { text: string; label: string; children?: string }) {
   const [ok, setOk] = useState(false);
@@ -153,7 +154,7 @@ function Accounts({ channelEmail }: { channelEmail: string }) {
   const close = () => { setDialog(null); create.reset(); reset.reset(); active.reset(); };
   return (
     <section className="setting">
-      <div><h2>Soci</h2><p className="muted">Pubblicano Shorts e post sullo stesso canale dalla versione Windows. Non possono eliminare nulla né aprire le Impostazioni. Ognuno ha la sua password, così puoi revocarne uno solo.</p></div>
+      <div><h2>Soci</h2><p className="muted">Pubblicano Shorts e post sullo stesso canale dalle versioni Windows e Android. Non possono eliminare nulla né aprire le Impostazioni. Ognuno ha la sua password, così puoi revocarne uno solo.</p></div>
       <div>
         {q.error && <Notice>{message(q.error)}</Notice>}
         <ul className="accounts">
@@ -182,7 +183,7 @@ function Accounts({ channelEmail }: { channelEmail: string }) {
       )}
       {dialog?.kind === "created" && (
         <Dialog title={`Accesso di ${dialog.name}`} onClose={close}>
-          <p>Copia il messaggio e mandaglielo in privato: la password non sarà più visibile. Vale solo per lui o lei, non darla ad altri.</p>
+          <p>Copia il messaggio e mandaglielo in privato: contiene le istruzioni per telefono Android e PC Windows. La password non sarà più visibile. Vale solo per lui o lei, non darla ad altri.</p>
           <div className="field"><span className="label">Email del canale</span><code>{channelEmail}</code></div>
           <div className="field"><span className="label">Password</span><div className="copy"><code>{dialog.password}</code><CopyButton text={dialog.password} label="Copia password" /></div></div>
           <footer><CopyButton text={invite(channelEmail, dialog.password)} label="Copia messaggio per il socio">Copia messaggio</CopyButton><Button kind="primary" onClick={close}>Fatto</Button></footer>

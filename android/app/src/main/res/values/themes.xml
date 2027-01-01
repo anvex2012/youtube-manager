@@ -1,0 +1,9 @@
+<resources>
+    <color name="bg">#0E0F11</color>
+    <color name="icon_bg">#17191C</color>
+    <color name="signal">#FF5C3D</color>
+    <style name="Theme.App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">@color/signal</item>
+    </style>
+</resources>

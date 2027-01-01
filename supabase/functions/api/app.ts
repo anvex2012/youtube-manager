@@ -10,6 +10,7 @@ type Env = { Variables: { user: Profile } };
 type Body = Record<string, unknown>;
 
 const ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://localhost:1420"];
+const PARTNER_PLATFORMS = ["windows", "android"];
 const MAX_SIZE = 256 * 1024 ** 3;
 const MAX_IMAGE = 16 * 1024 ** 2;
 const IMAGES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
@@ -129,11 +130,11 @@ export function createApp(deps: Deps) {
     }
   };
 
-  /** Versione macOS solo per l'amministratore, versione Windows solo per i soci. */
+  /** Versione macOS solo per l'amministratore, versioni Windows e Android solo per i soci. */
   const checkEdition = (profile: Profile, platform: unknown) => {
-    if (platform !== (profile.role === "admin" ? "macos" : "windows")) {
+    if (!(profile.role === "admin" ? ["macos"] : PARTNER_PLATFORMS).includes(String(platform))) {
       throw new ApiError(403, "wrong_edition", profile.role === "admin"
-        ? "L'amministratore accede solo dalla versione per Mac." : "I soci accedono solo dalla versione per Windows.");
+        ? "L'amministratore accede solo dalla versione per Mac." : "I soci accedono solo dalle versioni per Windows e Android.");
     }
   };
 
@@ -206,7 +207,7 @@ export function createApp(deps: Deps) {
 
   app.post("/auth/login", (c) => guarded(c, async () => {
     const b = await json(c);
-    if (b.platform === "windows") return c.json(await loginPartner(b));
+    if (PARTNER_PLATFORMS.includes(String(b.platform))) return c.json(await loginPartner(b));
     // Le email si ricontrollano qui: il primo passaggio da solo non autorizza nulla.
     const p = await identify(b);
     return c.json(await openSession(await auth.login(p.email, String(b.password ?? "")), b.platform, "Password errata."));

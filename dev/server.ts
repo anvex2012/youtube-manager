@@ -2,12 +2,18 @@
  * Backend dimostrativo: la vera API con database in memoria e Google simulato.
  * Nessun dato reale, nulla viene pubblicato. Avvio: npm run demo, poi npm run dev.
  */
+import { existsSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { ADMIN, CHANNEL, PARTNER, SECRETS, world } from "../tests/fakes.ts";
 
 const PORT = 8787;
+// Email proprie per la prova, facoltative: .env.demo con DEMO_ADMIN_EMAIL e DEMO_CHANNEL_EMAIL (ignorato da Git).
+if (existsSync(".env.demo")) process.loadEnvFile(".env.demo");
+const channelEmail = process.env.DEMO_CHANNEL_EMAIL ?? CHANNEL;
+Object.assign(ADMIN, { email: process.env.DEMO_ADMIN_EMAIL ?? ADMIN.email, channelEmail });
+Object.assign(PARTNER, { channelEmail });
 const w = await world({ publicUrl: `http://localhost:${PORT}/api` });
 const { google } = w;
 // --no-posts riproduce un progetto che Google non ha ancora abilitato ai post.
@@ -67,7 +73,7 @@ server.all("/api/*", async (c) => {
 });
 serve({ fetch: server.fetch, port: PORT, hostname: "localhost" });
 console.log(`Backend dimostrativo su http://localhost:${PORT}/api
-Email del canale: ${CHANNEL}
+Email del canale: ${channelEmail}
 Amministratore:   ${ADMIN.email} / ${ADMIN.password}   (versione Mac)
 Socio:            ${PARTNER.email} / ${PARTNER.password}   (versione Windows: VITE_EDITION=windows npm run tauri dev)
 Codice di configurazione (con --empty): codice-setup

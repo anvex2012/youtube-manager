@@ -3,6 +3,12 @@
 App desktop (Tauri 2, React, TypeScript) con cui un amministratore e i suoi soci pubblicano sullo stesso canale
 YouTube. **YouTube Manager Admin** è per Mac, **YouTube Manager Soci** è per Windows: stesso codice, stessi dati.
 
+## Download
+
+Dalla pagina [Releases](https://github.com/anvex2012/youtube-manager/releases/latest): il `.dmg` per l'amministratore (Mac)
+e l'installer `.exe` per i soci (Windows). Questi file usano il backend dell'autore e servono solo a chi ha ricevuto un
+account; per un altro canale segui *Messa in funzione* e crea i tuoi installer.
+
 ## Accesso
 
 1. Si inseriscono l'email personale e l'email del canale.
@@ -38,7 +44,7 @@ Su [console.cloud.google.com](https://console.cloud.google.com), con l'account p
    `https://<project-ref>.supabase.co/functions/v1/api/oauth/callback`.
 
 ### 3. Installer
-1. Carica il progetto in un repository GitHub **privato**.
+1. Carica il progetto in un tuo repository GitHub. I file `.env.*` sono esclusi da git e non vanno mai caricati.
 2. In *Settings → Secrets and variables → Actions → Variables* crea `VITE_API_URL` con
    `https://<project-ref>.supabase.co/functions/v1/api`.
 3. Avvia il workflow **Build**: produce il `.dmg` per Mac e l'installer `.exe` per Windows.

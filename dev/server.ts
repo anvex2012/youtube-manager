@@ -64,7 +64,7 @@ server.put("/fake-upload", async (c) => {
 });
 server.all("/api/*", async (c) => {
   const res = await w.app.fetch(c.req.raw);
-  if (firstRun && res.ok && c.req.path === "/api/setup") {
+  if (firstRun && c.req.method === "POST" && res.ok && c.req.path === "/api/setup") {
     const { accessToken } = await res.clone().json();
     await w.connect(accessToken);
     await w.call("POST", "/sync", {}, accessToken);

@@ -11,10 +11,11 @@ const ACTIONS: Record<string, string> = {
   "google.configure": "ha aggiornato le API Google", "channel.connect": "ha collegato il canale", "channel.disconnect": "ha scollegato il canale",
   "user.create": "ha creato l'account di", "user.enable": "ha riattivato l'accesso di", "user.disable": "ha revocato l'accesso di", "user.password": "ha reimpostato la password di",
   "video.upload": "ha caricato", "video.update": "ha modificato", "video.delete": "ha eliminato",
+  "post.create": "ha pubblicato il post", "post.delete": "ha eliminato il post", "workspace.email": "ha impostato l'email del canale",
 };
 const values = (e: FormEvent<HTMLFormElement>) => Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
 
-/** Password temporanea da comunicare al collaboratore; senza caratteri ambigui. */
+/** Password temporanea da comunicare al socio; senza caratteri ambigui. */
 function newPassword(): string {
   const chars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const out: string[] = [];
@@ -49,7 +50,7 @@ function Channel({ data }: { data: Data }) {
   const error = start.error ?? sync.error ?? unlink.error;
   return (
     <section className="setting">
-      <div><h2>Canale YouTube</h2><p className="muted">Accedi con il tuo account Google nel browser. I collaboratori non vedono né la password né i token.</p></div>
+      <div><h2>Canale YouTube</h2><p className="muted">Accedi con il tuo account Google nel browser. I soci non vedono né la password né i token.</p></div>
       <div>
         {error && <Notice>{message(error)}</Notice>}
         {data.channel && <p className="channel"><strong>{data.channel.title}</strong>
@@ -101,7 +102,29 @@ function Google({ data }: { data: Data }) {
   );
 }
 
-function Accounts() {
+function ChannelEmail({ data }: { data: Data }) {
+  const client = useQueryClient();
+  const [email, setEmail] = useState(data.channelEmail);
+  const save = useMutation({
+    mutationFn: () => api("PUT", "/admin/workspace", { channelEmail: email }),
+    onSuccess: () => client.invalidateQueries(),
+  });
+  return (
+    <section className="setting">
+      <div><h2>Email del canale</h2><p className="muted">Uguale per tutti. All'accesso si inserisce insieme all'email personale; solo se corrispondono entrambe viene chiesta la password.</p></div>
+      <div>
+        {save.error && <Notice>{message(save.error)}</Notice>}
+        <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+          <Field label="Email su cui si pubblica" type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
+            hint="Serve solo come verifica: i soci non possono aprire questa casella né entrare nell'account Google." />
+          <div><Button type="submit" busy={save.isPending} disabled={email.trim().toLowerCase() === data.channelEmail}>Salva email</Button></div>
+        </form>
+      </div>
+    </section>
+  );
+}
+
+function Accounts({ channelEmail }: { channelEmail: string }) {
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["users"], queryFn: () => api<Account[]>("GET", "/admin/users") });
   const [dialog, setDialog] = useState<{ kind: "new" } | { kind: "password" | "revoke"; user: Account } | { kind: "created"; email: string; password: string } | null>(null);
@@ -118,14 +141,14 @@ function Accounts() {
   const close = () => { setDialog(null); create.reset(); reset.reset(); active.reset(); };
   return (
     <section className="setting">
-      <div><h2>Accessi</h2><p className="muted">I collaboratori caricano, pubblicano e modificano i video. Non possono eliminarli né aprire le Impostazioni.</p></div>
+      <div><h2>Soci</h2><p className="muted">Pubblicano Shorts e post sullo stesso canale dalla versione Windows. Non possono eliminare nulla né aprire le Impostazioni. Ognuno ha la sua password, così puoi revocarne uno solo.</p></div>
       <div>
         {q.error && <Notice>{message(q.error)}</Notice>}
         <ul className="accounts">
           {q.data?.map((u) => (
             <li key={u.id}>
               <div><strong>{u.name}</strong><small>{u.email}</small></div>
-              <span className={`status ${u.active ? "public" : "private"}`}>{u.role === "admin" ? "Amministratore" : u.active ? "Collaboratore" : "Accesso revocato"}</span>
+              <span className={`status ${u.active ? "public" : "private"}`}>{u.role === "admin" ? "Amministratore" : u.active ? "Socio" : "Accesso revocato"}</span>
               {u.role !== "admin" && <div className="row">
                 {u.active && <Button kind="ghost" onClick={() => setDialog({ kind: "password", user: u })}>Nuova password</Button>}
                 {u.active ? <Button kind="ghost" onClick={() => setDialog({ kind: "revoke", user: u })}>Revoca accesso</Button>
@@ -134,14 +157,14 @@ function Accounts() {
             </li>
           ))}
         </ul>
-        <Button onClick={() => setDialog({ kind: "new" })}>Aggiungi collaboratore</Button>
+        <Button onClick={() => setDialog({ kind: "new" })}>Aggiungi socio</Button>
       </div>
       {dialog?.kind === "new" && (
-        <Dialog title="Aggiungi collaboratore" onClose={close}>
+        <Dialog title="Aggiungi socio" onClose={close}>
           <form onSubmit={(e) => { e.preventDefault(); const v = values(e); create.mutate({ name: v.name, email: v.email }); }}>
             {create.error && <Notice>{message(create.error)}</Notice>}
             <Field label="Nome" name="name" required maxLength={60} autoFocus />
-            <Field label="Email del collaboratore" name="email" type="email" required hint="Serve solo per accedere a YouTube Manager. Non usare la tua." />
+            <Field label="Email personale del socio" name="email" type="email" required hint="Serve solo per accedere a YouTube Manager." />
             <footer><Button onClick={close}>Annulla</Button><Button kind="primary" type="submit" busy={create.isPending}>Crea account</Button></footer>
           </form>
         </Dialog>
@@ -149,7 +172,8 @@ function Accounts() {
       {dialog?.kind === "created" && (
         <Dialog title="Credenziali di accesso" onClose={close}>
           <p>Comunicale in modo sicuro: la password non sarà più visibile. Dopo l'accesso potrà cambiarla dal proprio nome in basso a sinistra.</p>
-          <div className="field"><span className="label">Email</span><code>{dialog.email}</code></div>
+          <div className="field"><span className="label">Email personale</span><code>{dialog.email}</code></div>
+          <div className="field"><span className="label">Email del canale</span><code>{channelEmail}</code></div>
           <div className="field"><span className="label">Password</span><div className="copy"><code>{dialog.password}</code><CopyButton text={dialog.password} label="Copia password" /></div></div>
           <footer><Button kind="primary" onClick={close}>Fatto</Button></footer>
         </Dialog>
@@ -192,7 +216,7 @@ export function Settings() {
   return (
     <>
       <header className="page-head"><h1>Impostazioni</h1></header>
-      <Channel data={q.data} /><Google data={q.data} /><Accounts /><Log />
+      <Channel data={q.data} /><Google data={q.data} /><ChannelEmail key={q.data.channelEmail} data={q.data} /><Accounts channelEmail={q.data.channelEmail} /><Log />
     </>
   );
 }

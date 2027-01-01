@@ -1,4 +1,4 @@
-import { session as store } from "./native";
+import { platform, session as store } from "./native";
 
 const BASE: string = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? "http://localhost:8787/api" : "");
 
@@ -24,6 +24,10 @@ export interface Settings {
   google: { clientId: string; updatedAt: string } | null;
   channel: { title: string; thumbnail: string | null; needsReconnect: boolean } | null;
   redirectUri: string;
+  channelEmail: string;
+}
+export interface Post {
+  id: string; text: string; images: number; likes: number; comments: number; publishedAt: string; createdBy: string | null;
 }
 export interface Account extends User { active: boolean; createdAt: string }
 export interface AuditEntry { id: number; userName: string; action: string; target: string | null; at: string }
@@ -42,8 +46,8 @@ async function send<T>(method: string, path: string, body?: unknown, token?: str
   let res: Response;
   try {
     res = await fetch(BASE + path, {
-      method, body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      method, body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
+      headers: { ...(body === undefined ? {} : { "content-type": body instanceof Blob ? body.type : "application/json" }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
     });
   } catch {
     throw new ApiError(0, "offline", "Server non raggiungibile. Controlla la connessione.");
@@ -69,7 +73,7 @@ const refresh = () => (refreshing ??= (async () => {
   try {
     const refreshToken = current?.refreshToken ?? (await store.get());
     if (!refreshToken) throw new ApiError(401, "unauthorized", "");
-    await adopt(await send<Session>("POST", "/auth/refresh", { refreshToken }));
+    await adopt(await send<Session>("POST", "/auth/refresh", { refreshToken, platform }));
   } finally {
     refreshing = null;
   }
@@ -99,7 +103,11 @@ export const auth = {
       throw e;
     }
   },
-  login: async (email: string, password: string) => adopt(await send<Session>("POST", "/auth/login", { email, password })),
-  setup: async (body: { code: string; name: string; email: string; password: string }) => adopt(await send<Session>("POST", "/setup", body)),
+  /** Le due email corrispondono? Solo dopo si chiede la password. */
+  check: (email: string, channelEmail: string) => send("POST", "/auth/check", { email, channelEmail, platform }),
+  login: async (email: string, channelEmail: string, password: string) =>
+    adopt(await send<Session>("POST", "/auth/login", { email, channelEmail, password, platform })),
+  setup: async (body: { code: string; name: string; email: string; channelEmail: string; password: string }) =>
+    adopt(await send<Session>("POST", "/setup", { ...body, platform })),
   logout: () => end(""),
 };

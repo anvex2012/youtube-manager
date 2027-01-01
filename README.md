@@ -1,14 +1,22 @@
 # YouTube Manager
 
-App desktop (Tauri 2, React, TypeScript) per gestire in due un canale YouTube: amministratore su macOS,
-collaboratore su Windows. Le due versioni nascono dallo stesso codice e condividono i dati tramite il backend.
+App desktop (Tauri 2, React, TypeScript) con cui un amministratore e i suoi soci pubblicano sullo stesso canale
+YouTube. **YouTube Manager Admin** è per Mac, **YouTube Manager Soci** è per Windows: stesso codice, stessi dati.
+
+## Accesso
+
+1. Si inseriscono l'email personale e l'email del canale.
+2. Solo se corrispondono entrambe viene chiesta la password di YouTube Manager (mai quella di Google).
+
+L'email del canale è uguale per tutti; la password è personale, così si può revocare un solo socio.
 
 ## Prova senza configurare nulla
 
 ```bash
 npm install
 npm run demo        # backend dimostrativo, dati finti
-npm run tauri dev   # in un secondo terminale
+npm run tauri dev   # in un secondo terminale: versione Admin
+VITE_EDITION=windows npm run tauri dev   # in alternativa: versione Soci
 ```
 
 Le credenziali di prova compaiono nel primo terminale. Non viene pubblicato nulla su YouTube.
@@ -41,20 +49,28 @@ Gli installer non sono firmati con certificati a pagamento. Al primo avvio su Ma
 *Impostazioni di Sistema → Privacy e sicurezza*; su Windows scegli *Ulteriori informazioni → Esegui comunque*.
 
 ### 4. Primo accesso
-1. Apri l'app sul Mac e crea l'account amministratore con il `SETUP_CODE`.
+1. Apri l'app sul Mac e crea l'account amministratore con il `SETUP_CODE`, indicando le due email.
 2. In *Impostazioni* salva Client ID e Client Secret, poi collega il canale.
-3. Aggiungi il collaboratore e comunicagli email e password generata.
+3. Aggiungi ogni socio con la sua email personale e comunicagli email del canale e password generata.
+
+## Post
+
+La pubblicazione dei post usa l'API ufficiale di YouTube, che al 1° gennaio 2027 è in fase pilota: funziona solo per i
+progetti approvati da Google, con apertura a tutti prevista nel corso del 2027. Fino ad allora l'app lo segnala e il
+post va creato a mano su YouTube. I soci possono farlo con il proprio account Google se li inviti come *Editor* in
+YouTube Studio → Impostazioni → Autorizzazioni. L'API non consente di programmare i post.
 
 ## Permessi
 
-| | Amministratore | Collaboratore |
+| | Amministratore (Mac) | Socio (Windows) |
 |---|---|---|
 | Statistiche e archivio | sì | sì |
-| Caricare, pubblicare, modificare | sì | sì |
-| Eliminare video | sì | no |
-| API Google, canale, accessi, registro | sì | no |
+| Pubblicare Shorts e post, modificare i video | sì | sì |
+| Eliminare video e post | sì | no |
+| API Google, canale, email del canale, soci, registro | sì | no |
 
-Il ruolo dipende dall'account, non dal computer, e viene verificato dal backend a ogni richiesta.
+Il backend verifica il ruolo a ogni richiesta e la versione dell'app all'accesso. La protezione vera è il ruolo: il tipo di
+computer lo dichiara l'app, quindi serve a separare le versioni, non a sostituire i permessi.
 
 ## Sicurezza
 

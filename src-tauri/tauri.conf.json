@@ -14,7 +14,7 @@
       { "title": "YouTube Manager", "width": 1240, "height": 820, "minWidth": 900, "minHeight": 620, "theme": "Dark", "backgroundColor": "#0e0f11" }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: https://i.ytimg.com https://*.ggpht.com https://*.googleusercontent.com; media-src asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost https://*.supabase.co; object-src 'none'; frame-src 'none'; base-uri 'none'",
+      "csp": "default-src 'self'; img-src 'self' data: blob: https://i.ytimg.com https://*.ggpht.com https://*.googleusercontent.com; media-src asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost https://*.supabase.co; object-src 'none'; frame-src 'none'; base-uri 'none'",
       "devCsp": null,
       "assetProtocol": { "enable": true, "scope": [] }
     }

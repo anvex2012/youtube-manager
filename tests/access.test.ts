@@ -37,7 +37,7 @@ describe("accessi", () => {
       expect((await w.call(m, p)).status, p).toBe(401);
       expect((await w.call(m, p, undefined, "falso")).status, p).toBe(401);
     }
-    expect((await w.call("POST", "/auth/login", { email: ADMIN.email, password: "no" })).status).toBe(401);
+    expect((await w.call("POST", "/auth/login", { ...ADMIN, password: "no" })).status).toBe(401);
     expect((await w.call("POST", "/cron/sync", {}, undefined, { "x-cron-secret": "no" })).status).toBe(401);
   });
 
@@ -45,7 +45,7 @@ describe("accessi", () => {
     const w = await world();
     const { id, token } = await w.addPartner(await w.setup());
     for (const [m, p] of [
-      ["GET", "/admin/settings"], ["PUT", "/admin/google"], ["POST", "/admin/oauth/start"], ["DELETE", "/admin/channel"],
+      ["GET", "/admin/settings"], ["PUT", "/admin/google"], ["PUT", "/admin/workspace"], ["DELETE", "/posts/abc"], ["POST", "/admin/oauth/start"], ["DELETE", "/admin/channel"],
       ["GET", "/admin/users"], ["POST", "/admin/users"], ["PATCH", `/admin/users/${id}`], ["GET", "/admin/audit"], ["DELETE", "/videos/abc"],
     ]) expect((await w.call(m, p, m === "GET" ? undefined : {}, token)).status, `${m} ${p}`).toBe(403);
     expect((await w.call("GET", "/videos", undefined, token)).status).toBe(200);
@@ -58,8 +58,8 @@ describe("accessi", () => {
     const { refreshToken } = (await w.call("POST", "/auth/login", PARTNER)).data;
     await w.call("PATCH", `/admin/users/${id}`, { active: false }, admin);
     expect((await w.call("GET", "/videos", undefined, token)).status).toBe(403);
-    expect((await w.call("POST", "/auth/login", PARTNER)).status).toBe(403);
-    expect((await w.call("POST", "/auth/refresh", { refreshToken })).status).toBe(403);
+    expect((await w.call("POST", "/auth/login", PARTNER)).status).toBe(401);
+    expect((await w.call("POST", "/auth/refresh", { refreshToken, platform: "windows" })).status).toBe(403);
     await w.call("PATCH", `/admin/users/${id}`, { active: true }, admin);
     expect((await w.call("GET", "/videos", undefined, token)).status).toBe(200);
   });
@@ -70,6 +70,66 @@ describe("accessi", () => {
     const me = (await w.call("GET", "/admin/users", undefined, admin)).data[0];
     expect((await w.call("PATCH", `/admin/users/${me.id}`, { active: false }, admin)).status).toBe(400);
     await expect(w.db.query("insert into profiles (user_id,email,name,role) values (gen_random_uuid(),'x','x','admin')")).rejects.toThrow();
+  });
+
+  it("chiede la password solo se entrambe le email corrispondono", async () => {
+    const w = await world();
+    await w.addPartner(await w.setup());
+    const check = (b: object) => w.call("POST", "/auth/check", { ...PARTNER, ...b });
+    expect((await check({})).status).toBe(200);
+    expect((await check({ email: " SOCIO@example.com " })).status).toBe(200);
+    expect((await check({ channelEmail: "altro@example.com" })).status).toBe(401);
+    expect((await check({ email: "altro@example.com" })).status).toBe(401);
+    // Il login diretto, saltando il primo passaggio, applica le stesse regole.
+    expect((await w.call("POST", "/auth/login", { ...PARTNER, channelEmail: "altro@example.com" })).status).toBe(401);
+    expect((await w.call("POST", "/auth/login", { ...PARTNER, channelEmail: undefined })).status).toBe(400);
+  });
+
+  it("riserva il Mac all'amministratore e Windows ai soci", async () => {
+    const w = await world();
+    expect((await w.call("POST", "/setup", { ...ADMIN, platform: "windows", code: "codice-setup" })).status).toBe(403);
+    await w.addPartner(await w.setup());
+    for (const path of ["/auth/check", "/auth/login"]) {
+      expect((await w.call("POST", path, { ...ADMIN, platform: "windows" })).data.error).toBe("wrong_edition");
+      expect((await w.call("POST", path, { ...PARTNER, platform: "macos" })).data.error).toBe("wrong_edition");
+    }
+    const { refreshToken } = (await w.call("POST", "/auth/login", PARTNER)).data;
+    expect((await w.call("POST", "/auth/refresh", { refreshToken, platform: "macos" })).status).toBe(403);
+    expect((await w.call("POST", "/auth/refresh", { refreshToken, platform: "windows" })).status).toBe(200);
+  });
+
+  it("accetta più soci e revoca uno senza toccare gli altri", async () => {
+    const w = await world();
+    const admin = await w.setup();
+    const first = await w.addPartner(admin);
+    const SECOND = { ...PARTNER, email: "socio2@example.com", password: "password-secondo", name: "Socio 2" };
+    expect((await w.call("POST", "/admin/users", SECOND, admin)).status).toBe(201);
+    await w.call("PATCH", `/admin/users/${first.id}`, { active: false }, admin);
+    expect((await w.call("POST", "/auth/login", SECOND)).status).toBe(200);
+  });
+
+  it("cambia l'email del canale per tutti, senza confonderla con quelle personali", async () => {
+    const w = await world();
+    const admin = await w.setup();
+    await w.addPartner(admin);
+    for (const channelEmail of [ADMIN.email, PARTNER.email, "non-valida"]) {
+      expect((await w.call("PUT", "/admin/workspace", { channelEmail }, admin)).status).toBe(400);
+    }
+    expect((await w.call("POST", "/admin/users", { ...PARTNER, email: ADMIN.channelEmail }, admin)).status).toBe(400);
+    await w.call("PUT", "/admin/workspace", { channelEmail: "nuovo@example.com" }, admin);
+    expect((await w.call("POST", "/auth/check", PARTNER)).status).toBe(401);
+    expect((await w.call("POST", "/auth/check", { ...PARTNER, channelEmail: "nuovo@example.com" })).status).toBe(200);
+  });
+
+  it("frena i tentativi a raffica per singola connessione", async () => {
+    const w = await world();
+    await w.setup();
+    const from = (ip: string, b: object) => w.call("POST", "/auth/login", b, undefined, { "x-forwarded-for": ip });
+    for (let i = 0; i < 20; i++) expect((await from("1.1.1.1", { ...ADMIN, password: "no" })).status).toBe(401);
+    expect((await from("1.1.1.1", ADMIN)).status).toBe(429);
+    expect((await from("2.2.2.2", ADMIN)).status).toBe(200);
+    w.clock.offset = 16 * 60_000;
+    expect((await from("1.1.1.1", ADMIN)).status).toBe(200);
   });
 
   it("cambia la password solo conoscendo quella attuale", async () => {

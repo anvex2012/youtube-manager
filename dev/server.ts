@@ -5,11 +5,13 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { ADMIN, PARTNER, SECRETS, world } from "../tests/fakes.ts";
+import { ADMIN, CHANNEL, PARTNER, SECRETS, world } from "../tests/fakes.ts";
 
 const PORT = 8787;
 const w = await world({ publicUrl: `http://localhost:${PORT}/api` });
 const { google } = w;
+// --no-posts riproduce un progetto che Google non ha ancora abilitato ai post.
+google.postsAllowed = !process.argv.includes("--no-posts");
 google.title = "Canale dimostrativo";
 google.uploadBase = `http://localhost:${PORT}/fake-upload?id=`;
 
@@ -65,7 +67,8 @@ server.all("/api/*", async (c) => {
 });
 serve({ fetch: server.fetch, port: PORT, hostname: "localhost" });
 console.log(`Backend dimostrativo su http://localhost:${PORT}/api
-Amministratore: ${ADMIN.email} / ${ADMIN.password}
-Collaboratore:  ${PARTNER.email} / ${PARTNER.password}
+Email del canale: ${CHANNEL}
+Amministratore:   ${ADMIN.email} / ${ADMIN.password}   (versione Mac)
+Socio:            ${PARTNER.email} / ${PARTNER.password}   (versione Windows: VITE_EDITION=windows npm run tauri dev)
 Codice di configurazione (con --empty): codice-setup
 Client Secret accettato: ${SECRETS.client}`);

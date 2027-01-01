@@ -49,6 +49,9 @@ export interface FakeVideo {
 export class FakeGoogle {
   revoked = false;
   analyticsDown = false;
+  postsAllowed = true;
+  posts: any[] = [];
+  lastPost: any = null;
   channelId = "UCtest";
   title = "Canale di prova";
   videos: FakeVideo[] = [];
@@ -100,6 +103,20 @@ export class FakeGoogle {
         nextPageToken: start + 50 < all.length ? String(start + 50) : undefined,
       });
     }
+    if (url.pathname.includes("/posts")) {
+      if (!this.postsAllowed) return fail(403, "forbidden");
+      if (url.pathname.endsWith("/posts/image")) return ok({ imageUploadToken: "img-" + (init.body as ArrayBuffer).byteLength });
+      if (method === "GET") return ok({ items: this.posts });
+      if (method === "DELETE") { this.posts = this.posts.filter((p) => p.id !== url.searchParams.get("id")); return ok({}); }
+      const b = this.lastPost = JSON.parse(init.body as string);
+      const post = {
+        id: "post" + Date.now() + this.posts.length, snippet: { ...b.snippet, publishTime: new Date().toISOString() },
+        attachments: { imageAttachments: (b.attachments?.imageAttachments ?? []).map(() => ({ imagePreview: {} })) },
+        statistics: { likeCount: "0", commentCount: "0" }, status: { publishingStatus: "published" },
+      };
+      this.posts.unshift(post);
+      return ok(post);
+    }
     if (url.pathname.startsWith("/upload/")) {
       this.lastUpload = JSON.parse(init.body as string);
       return ok({}, { location: this.uploadBase + "xyz" });
@@ -134,8 +151,9 @@ export class FakeGoogle {
   }) as unknown as typeof fetch;
 }
 
-export const ADMIN = { email: "admin@example.com", password: "password-admin", name: "Admin" };
-export const PARTNER = { email: "socio@example.com", password: "password-socio", name: "Socio" };
+export const CHANNEL = "canale@example.com";
+export const ADMIN = { email: "admin@example.com", channelEmail: CHANNEL, platform: "macos", password: "password-admin", name: "Admin" };
+export const PARTNER = { email: "socio@example.com", channelEmail: CHANNEL, platform: "windows", password: "password-socio", name: "Socio" };
 
 export async function world(over: Partial<Deps> = {}) {
   const google = new FakeGoogle();
@@ -150,7 +168,7 @@ export async function world(over: Partial<Deps> = {}) {
   const bodies: string[] = [];
   const call = async (method: string, path: string, body?: unknown, token?: string, headers: Record<string, string> = {}) => {
     const res = await app.request("/api" + path, {
-      method, body: body === undefined ? undefined : JSON.stringify(body),
+      method, body: body === undefined ? undefined : body instanceof Uint8Array ? body as BodyInit : JSON.stringify(body),
       headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
     });
     const text = await res.text();

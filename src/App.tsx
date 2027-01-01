@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChartNoAxesColumn, Library, LogOut, Settings as Gear, Upload as Up, UserRound } from "lucide-react";
+import { ChartNoAxesColumn, Library, LogOut, MessageSquareText, Settings as Gear, Upload as Up, UserRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Dialog, Field, Notice } from "./components/ui";
 import { api, auth, setLogoutHandler, type User } from "./lib/api";
@@ -7,20 +7,21 @@ import { message } from "./lib/format";
 import { guardClose, isMac } from "./lib/native";
 import { Dashboard } from "./pages/Dashboard";
 import { Login, Mark } from "./pages/Login";
+import { Posts } from "./pages/Posts";
 import { Settings } from "./pages/Settings";
 import { Upload } from "./pages/Upload";
 import { Videos } from "./pages/Videos";
 
-type Page = "dashboard" | "upload" | "videos" | "settings";
+type Page = "dashboard" | "upload" | "posts" | "videos" | "settings";
 const NAV: [Page, string, typeof Up][] = [
-  ["dashboard", "Dashboard", ChartNoAxesColumn], ["upload", "Carica Short", Up], ["videos", "Archivio", Library], ["settings", "Impostazioni", Gear],
+  ["dashboard", "Dashboard", ChartNoAxesColumn], ["upload", "Carica Short", Up], ["posts", "Post", MessageSquareText], ["videos", "Archivio", Library], ["settings", "Impostazioni", Gear],
 ];
 
 function AccountDialog({ user, onClose }: { user: User; onClose: () => void }) {
   const save = useMutation({ mutationFn: (b: unknown) => api("POST", "/me/password", b), onSuccess: onClose });
   return (
     <Dialog title={user.name} onClose={onClose}>
-      <p className="muted">{user.email}, {user.role === "admin" ? "amministratore" : "collaboratore"}</p>
+      <p className="muted">{user.email}, {user.role === "admin" ? "amministratore" : "socio"}</p>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate(Object.fromEntries(new FormData(e.currentTarget))); }}>
         {save.error && <Notice>{message(save.error)}</Notice>}
         <Field label="Password attuale" name="currentPassword" type="password" required autoComplete="current-password" />
@@ -53,7 +54,7 @@ function Shell({ user }: { user: User }) {
           ))}
         </nav>
         <div className="me">
-          <button type="button" onClick={() => setAccount(true)}><strong>{user.name}</strong><small>{admin ? "Amministratore" : "Collaboratore"}</small></button>
+          <button type="button" onClick={() => setAccount(true)}><strong>{user.name}</strong><small>{admin ? "Amministratore" : "Socio"}</small></button>
           <button type="button" className="icon avatar" aria-label={`Account di ${user.name}`} title={user.name} onClick={() => setAccount(true)}><UserRound size={16} /></button>
           <button type="button" className="icon" aria-label="Esci" title={progress !== null ? "Attendi la fine dell'upload" : "Esci"} disabled={progress !== null} onClick={() => auth.logout()}><LogOut size={16} /></button>
         </div>
@@ -62,6 +63,7 @@ function Shell({ user }: { user: User }) {
         <div className="content">
           {page === "dashboard" && <Dashboard admin={admin} go={go} />}
           <Upload visible={page === "upload"} onProgress={setProgress} />
+          {page === "posts" && <Posts admin={admin} />}
           {page === "videos" && <Videos admin={admin} go={go} />}
           {page === "settings" && admin && <Settings />}
         </div>

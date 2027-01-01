@@ -10,6 +10,11 @@ export interface VideoFile {
 const native = isTauri();
 export const isMac = native && navigator.userAgent.includes("Mac");
 
+/** Versione dell'app: Mac per l'amministratore, Windows per i soci. In sviluppo si sceglie con VITE_EDITION o ?edizione=windows. */
+export const platform: "macos" | "windows" =
+  (import.meta.env.DEV && (new URLSearchParams(location.search).get("edizione") ?? import.meta.env.VITE_EDITION))
+  || (navigator.userAgent.includes("Windows") ? "windows" : "macos");
+
 // In sviluppo l'interfaccia gira anche nel browser, collegata al backend demo.
 let browserFile: File | null = null;
 let browserUpload: XMLHttpRequest | null = null;

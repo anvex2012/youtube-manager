@@ -11,6 +11,18 @@ create table profiles (
 );
 create unique index profiles_single_admin on profiles (role) where role = 'admin';
 
+-- Email dell'account su cui si pubblica: è la seconda email richiesta a tutti all'accesso.
+create table workspace (
+  id int primary key default 1 check (id = 1),
+  channel_email text not null
+);
+
+create table login_failures (
+  source text not null,
+  at timestamptz not null default now()
+);
+create index login_failures_source on login_failures (source, at);
+
 create table google_config (
   id int primary key default 1 check (id = 1),
   client_id text not null,
@@ -70,6 +82,18 @@ create table videos (
 );
 create index videos_channel on videos (channel_id, published_at desc);
 
+create table posts (
+  post_id text primary key,
+  channel_id text not null,
+  body text not null default '',
+  images int not null default 0,
+  likes bigint not null default 0,
+  comments bigint not null default 0,
+  published_at timestamptz not null,
+  created_by uuid references profiles
+);
+create index posts_channel on posts (channel_id, published_at desc);
+
 create table video_daily (
   video_id text not null references videos on delete cascade,
   day date not null,
@@ -103,7 +127,7 @@ create index audit_log_at on audit_log (at desc);
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles','google_config','channel','oauth_states','uploads',
+  foreach t in array array['profiles','workspace','login_failures','posts','google_config','channel','oauth_states','uploads',
                            'videos','video_daily','channel_daily','audit_log'] loop
     execute format('alter table %I enable row level security', t);
     if exists (select 1 from pg_roles where rolname = 'anon') then

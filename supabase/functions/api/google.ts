@@ -34,6 +34,12 @@ export class ReconnectError extends ApiError {
   }
 }
 
+export interface GooglePost {
+  id: string; channelId: string; text: string; images: number; likes: number; comments: number; publishedAt: string;
+}
+
+const POSTS = "https://youtube.googleapis.com/youtube/v3/posts";
+
 const YT = "https://www.googleapis.com/youtube/v3";
 
 export function parseDuration(iso: string): number {
@@ -228,6 +234,74 @@ export class GoogleClient {
 
   async deleteVideo(token: string, id: string): Promise<void> {
     await this.request(token, `${YT}/videos?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  /**
+   * L'API dei post è in fase pilota: Google la apre solo ai progetti approvati e non documenta
+   * l'errore per gli altri, quindi un rifiuto generico viene spiegato così.
+   */
+  private async postRequest(token: string, url: string, init?: RequestInit): Promise<Response> {
+    try {
+      return await this.request(token, url, init);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e instanceof ReconnectError) throw e;
+      const known: Record<string, string> = {
+        failedPrecondition: "Il canale non è abilitato ai post di YouTube.",
+        rateLimitExceeded: "Troppi post in poco tempo. Riprova più tardi.",
+        invalidImageUploadToken: "Le immagini sono scadute. Selezionale di nuovo.",
+        invalidMetadata: "YouTube ha rifiutato il testo o le immagini del post.",
+        uploadTooLarge: "Ogni immagine può pesare al massimo 16 MB.",
+      };
+      if (known[e.code]) throw new ApiError(502, e.code, known[e.code]);
+      if (["forbidden", "operationNotSupported", "not_found", "methodNotAllowed"].includes(e.code)) {
+        throw new ApiError(409, "posts_unavailable", "Google non ha ancora abilitato questo progetto alla pubblicazione dei post.");
+      }
+      throw e;
+    }
+  }
+
+  async uploadPostImage(token: string, channelId: string, image: ArrayBuffer, mime: string): Promise<string> {
+    const res = await this.postRequest(
+      token, `https://youtube.googleapis.com/upload/youtube/v3/posts/image?${new URLSearchParams({ channelId })}`,
+      { method: "POST", headers: { "content-type": mime }, body: image });
+    return (await res.json()).imageUploadToken;
+  }
+
+  private post(p: any): GooglePost {
+    return {
+      id: p.id, channelId: p.snippet.channelId, text: p.snippet.textDisplay ?? "",
+      images: p.attachments?.imageAttachments?.length ?? 0, likes: Number(p.statistics?.likeCount ?? 0),
+      comments: Number(p.statistics?.commentCount ?? 0), publishedAt: p.snippet.publishTime ?? new Date().toISOString(),
+    };
+  }
+
+  async createPost(token: string, channelId: string, text: string, images: string[]): Promise<GooglePost> {
+    const res = await this.postRequest(token, `${POSTS}?part=${images.length ? "snippet,attachments" : "snippet"}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        snippet: { channelId, ...(text ? { textDisplay: text } : {}) },
+        ...(images.length ? { attachments: { imageAttachments: images.map((uploadToken) => ({ uploadToken })) } } : {}),
+      }),
+    });
+    return { ...this.post(await res.json()), images: images.length };
+  }
+
+  async posts(token: string, channelId: string): Promise<GooglePost[]> {
+    const out: GooglePost[] = [];
+    let page = "";
+    do {
+      const q = new URLSearchParams({ part: "id,snippet,statistics,attachments,status", channelId, maxResults: "50" });
+      if (page) q.set("pageToken", page);
+      const r = await (await this.postRequest(token, `${POSTS}?${q}`)).json();
+      for (const p of r.items ?? []) if (p.status?.publishingStatus !== "scheduled") out.push(this.post(p));
+      page = r.nextPageToken ?? "";
+    } while (page && out.length < 500);
+    return out;
+  }
+
+  async deletePost(token: string, id: string): Promise<void> {
+    await this.postRequest(token, `${POSTS}?${new URLSearchParams({ id })}`, { method: "DELETE" });
   }
 
   async daily(token: string, from: string, to: string): Promise<DailyRow[]> {

@@ -168,3 +168,40 @@ describe("archivio e statistiche", () => {
     expect((await w.call("GET", "/dashboard", undefined, w.partner)).data.channel).toBe(null);
   });
 });
+
+describe("post", () => {
+  it("il socio pubblica testo e immagini; elimina solo l'amministratore", async () => {
+    const w = await connected();
+    const img = await w.call("POST", "/posts/images", new Uint8Array(12), w.partner, { "content-type": "image/png" });
+    expect(img.data.image).not.toContain("img-12");
+    const { status, data } = await w.call("POST", "/posts", { text: " Ciao a tutti ", images: [img.data.image] }, w.partner);
+    expect(status).toBe(200);
+    expect(w.google.lastPost).toEqual({
+      snippet: { channelId: "UCtest", textDisplay: "Ciao a tutti" }, attachments: { imageAttachments: [{ uploadToken: "img-12" }] },
+    });
+    await w.call("POST", "/sync", {}, w.admin);
+    expect((await w.call("GET", "/posts", undefined, w.admin)).data).toMatchObject([{ text: "Ciao a tutti", images: 1, createdBy: "Socio" }]);
+    expect((await w.call("DELETE", `/posts/${data.id}`, undefined, w.partner)).status).toBe(403);
+    expect((await w.call("DELETE", `/posts/${data.id}`, undefined, w.admin)).status).toBe(200);
+    expect((await w.call("GET", "/posts", undefined, w.admin)).data).toEqual([]);
+  });
+
+  it("rifiuta post vuoti, troppo lunghi o con immagini non valide", async () => {
+    const w = await connected();
+    for (const b of [{ text: " " }, { text: "x".repeat(10_001) }, { text: "a", images: ["falso"] }, { text: "a", images: Array(11).fill("x") }]) {
+      expect((await w.call("POST", "/posts", b, w.partner)).status).toBe(400);
+    }
+    expect((await w.call("POST", "/posts/images", new Uint8Array(5), w.partner, { "content-type": "image/svg+xml" })).status).toBe(400);
+    expect((await w.call("POST", "/posts/images", new Uint8Array(16 * 1024 ** 2 + 1), w.partner, { "content-type": "image/png" })).status).toBe(400);
+  });
+
+  it("spiega quando Google non ha abilitato i post, senza fermare il resto", async () => {
+    const w = await connected();
+    w.google.postsAllowed = false;
+    w.google.add({ id: "a" });
+    expect((await w.call("POST", "/posts", { text: "Ciao" }, w.partner)).data.error).toBe("posts_unavailable");
+    expect((await w.call("POST", "/sync", {}, w.partner)).status).toBe(200);
+    expect((await w.call("GET", "/videos", undefined, w.partner)).data).toHaveLength(1);
+    expect((await w.call("GET", "/dashboard", undefined, w.partner)).data.channel.lastSyncError).toBe(null);
+  });
+});

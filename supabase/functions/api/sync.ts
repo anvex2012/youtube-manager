@@ -1,5 +1,5 @@
 import { decrypt } from "./crypto.ts";
-import { GoogleClient, type GoogleConfig, type GoogleVideo, ReconnectError } from "./google.ts";
+import { GoogleClient, type GoogleConfig, type GooglePost, type GoogleVideo, ReconnectError } from "./google.ts";
 import { ApiError, type Db, type Deps } from "./types.ts";
 
 export interface ChannelRow {
@@ -61,6 +61,17 @@ export async function saveVideos(db: Db, videos: GoogleVideo[], day: string): Pr
       views = excluded.views, likes = excluded.likes, comments = excluded.comments`, [json, day]);
 }
 
+export async function savePosts(db: Db, posts: GooglePost[], createdBy: string | null = null): Promise<void> {
+  await db.query(`
+    insert into posts (post_id, channel_id, body, images, likes, comments, published_at, created_by)
+    select p.id, p."channelId", p.text, p.images, p.likes, p.comments, p."publishedAt", $2::text::uuid
+    from jsonb_to_recordset($1::text::jsonb) as p(
+      id text, "channelId" text, text text, images int, likes bigint, comments bigint, "publishedAt" timestamptz)
+    on conflict (post_id) do update set body = excluded.body, images = excluded.images, likes = excluded.likes,
+      comments = excluded.comments, published_at = excluded.published_at,
+      created_by = coalesce(posts.created_by, excluded.created_by)`, [JSON.stringify(posts), createdBy]);
+}
+
 export async function syncChannel(deps: Deps): Promise<void> {
   const now = deps.now?.() ?? new Date();
   const today = now.toISOString().slice(0, 10);
@@ -79,6 +90,20 @@ export async function syncChannel(deps: Deps): Promise<void> {
         update videos set deleted_at = now() where channel_id = $1 and deleted_at is null
         and video_id not in (select jsonb_array_elements_text($2::text::jsonb))`,
         [info.id, JSON.stringify(videos.map((v) => v.id))]);
+
+      try {
+        const posts = await google.posts(token, info.id);
+        await savePosts(deps.db, posts);
+        // Oltre i 500 post l'elenco è parziale: in quel caso non si deduce nessuna eliminazione.
+        if (posts.length < 500) {
+          await deps.db.query(`delete from posts where channel_id = $1 and published_at < $3::text::timestamptz
+            and post_id not in (select jsonb_array_elements_text($2::text::jsonb))`,
+            [info.id, JSON.stringify(posts.map((p) => p.id)), new Date(now.getTime() - 600_000).toISOString()]);
+        }
+      } catch (e) {
+        // API dei post non ancora disponibile per il progetto: video e statistiche proseguono.
+        if (!(e instanceof ApiError) || e instanceof ReconnectError) throw e;
+      }
 
       let warning: string | null = null;
       try {

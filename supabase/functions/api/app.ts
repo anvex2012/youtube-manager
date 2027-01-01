@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { decrypt, encrypt, randomToken, safeEqual, sha256 } from "./crypto.ts";
 import { GoogleClient, SCOPES, type VideoMeta } from "./google.ts";
-import { loadConfig, saveVideos, syncChannel, withChannel } from "./sync.ts";
+import { loadConfig, savePosts, saveVideos, syncChannel, withChannel } from "./sync.ts";
 import { ApiError, type Deps, type Profile, type Session } from "./types.ts";
 
 type Env = { Variables: { user: Profile } };
@@ -10,6 +10,8 @@ type Body = Record<string, unknown>;
 
 const ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://localhost:1420"];
 const MAX_SIZE = 256 * 1024 ** 3;
+const MAX_IMAGE = 16 * 1024 ** 2;
+const IMAGES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 const bad = (message: string) => new ApiError(400, "invalid", message);
 
@@ -22,9 +24,10 @@ function text(body: Body, key: string, label: string, max: number, min = 1): str
   return t;
 }
 
-function email(body: Body): string {
-  const e = text(body, "email", "Email", 254).toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw bad("Email non valida.");
+function email(body: Body, key = "email"): string {
+  const label = key === "email" ? "Email" : "Email del canale";
+  const e = text(body, key, label, 254).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw bad(`${label} non valida.`);
   return e;
 }
 
@@ -105,7 +108,48 @@ export function createApp(deps: Deps) {
     return c.json({ needsSetup: r.n === 0 });
   });
 
-  app.post("/setup", async (c) => {
+  /** Frena i tentativi a raffica: 20 errori in 15 minuti dalla stessa connessione. */
+  const guarded = async <T>(c: { req: { header(n: string): string | undefined } }, fn: () => Promise<T>): Promise<T> => {
+    const source = await sha256(c.req.header("x-forwarded-for")?.split(",")[0].trim() ?? "sconosciuta");
+    const since = new Date(now().getTime() - 900_000).toISOString();
+    await db.query("delete from login_failures where at < $1::text::timestamptz", [since]);
+    const [r] = await db.query<{ n: number }>("select count(*)::int as n from login_failures where source = $1", [source]);
+    if (r.n >= 20) throw new ApiError(429, "rate_limited", "Troppi tentativi. Riprova tra 15 minuti.");
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.code === "bad_code")) {
+        await db.query("insert into login_failures (source, at) values ($1, $2::text::timestamptz)", [source, now().toISOString()]);
+      }
+      throw e;
+    }
+  };
+
+  /** Versione macOS solo per l'amministratore, versione Windows solo per i soci. */
+  const checkEdition = (profile: Profile, platform: unknown) => {
+    if (platform !== (profile.role === "admin" ? "macos" : "windows")) {
+      throw new ApiError(403, "wrong_edition", profile.role === "admin"
+        ? "L'amministratore accede solo dalla versione per Mac." : "I soci accedono solo dalla versione per Windows.");
+    }
+  };
+
+  /** Primo passaggio: email personale ed email del canale devono corrispondere entrambe. */
+  const identify = async (b: Body): Promise<Profile> => {
+    const [p] = await db.query<Profile>(`
+      select p.user_id, p.email, p.name, p.role, p.active from profiles p join workspace w on w.channel_email = $2
+      where p.email = $1 and p.active`, [email(b), email(b, "channelEmail")]);
+    if (!p) throw new ApiError(401, "no_match", "Le due email non corrispondono a nessun accesso.");
+    checkEdition(p, b.platform);
+    return p;
+  };
+
+  const channelEmail = (b: Body, personal: string): string => {
+    const e = email(b, "channelEmail");
+    if (e === personal) throw bad("L'email personale e quella del canale devono essere diverse.");
+    return e;
+  };
+
+  app.post("/setup", (c) => guarded(c, async () => {
     const b = await json(c);
     const [r] = await db.query<{ n: number }>("select count(*)::int as n from profiles where role = 'admin'");
     if (r.n > 0) throw new ApiError(409, "already_setup", "L'amministratore esiste già.");
@@ -113,10 +157,13 @@ export function createApp(deps: Deps) {
       throw new ApiError(403, "bad_code", "Codice di configurazione errato.");
     }
     const user = { email: email(b), name: text(b, "name", "Nome", 60), password: password(b) };
+    const channel = channelEmail(b, user.email);
+    if (b.platform !== "macos") throw new ApiError(403, "wrong_edition", "La configurazione si fa dalla versione per Mac.");
     const id = await auth.createUser(user.email, user.password);
     try {
       // L'indice univoco sul ruolo impedisce un secondo amministratore anche con richieste simultanee.
       await db.query("insert into profiles (user_id, email, name, role) values ($1, $2, $3, 'admin')", [id, user.email, user.name]);
+      await db.query("insert into workspace (channel_email) values ($1) on conflict (id) do update set channel_email = excluded.channel_email", [channel]);
     } catch (e) {
       await auth.deleteUser(id);
       throw e;
@@ -126,23 +173,31 @@ export function createApp(deps: Deps) {
     const profile = await profileOf(id);
     await audit(profile, "setup");
     return c.json(publicSession(session, profile));
-  });
+  }));
 
-  const openSession = async (session: Session | null, message: string) => {
+  const openSession = async (session: Session | null, platform: unknown, message: string) => {
     if (!session) throw new ApiError(401, "unauthorized", message);
     const profile = await profileOf(session.userId);
     if (!profile?.active) throw new ApiError(403, "revoked", "Accesso non autorizzato. Contatta l'amministratore.");
+    checkEdition(profile, platform);
     return publicSession(session, profile);
   };
 
-  app.post("/auth/login", async (c) => {
+  app.post("/auth/check", (c) => guarded(c, async () => {
+    await identify(await json(c));
+    return c.json({ ok: true });
+  }));
+
+  app.post("/auth/login", (c) => guarded(c, async () => {
     const b = await json(c);
-    return c.json(await openSession(await auth.login(email(b), String(b.password ?? "")), "Email o password errati."));
-  });
+    // Le email si ricontrollano qui: il primo passaggio da solo non autorizza nulla.
+    const p = await identify(b);
+    return c.json(await openSession(await auth.login(p.email, String(b.password ?? "")), b.platform, "Password errata."));
+  }));
 
   app.post("/auth/refresh", async (c) => {
     const b = await json(c);
-    return c.json(await openSession(await auth.refresh(String(b.refreshToken ?? "")), "Sessione scaduta. Accedi di nuovo."));
+    return c.json(await openSession(await auth.refresh(String(b.refreshToken ?? "")), b.platform, "Sessione scaduta. Accedi di nuovo."));
   });
 
   app.post("/cron/sync", async (c) => {
@@ -351,6 +406,51 @@ export function createApp(deps: Deps) {
     return c.json({ ok: true });
   });
 
+  // ---- Post ----
+
+  app.get("/posts", async (c) => c.json(await db.query(`
+    select o.post_id as id, o.body as text, o.images, o.likes::float8 as likes, o.comments::float8 as comments,
+      o.published_at as "publishedAt", p.name as "createdBy"
+    from posts o join channel ch on ch.channel_id = o.channel_id left join profiles p on p.user_id = o.created_by
+    order by o.published_at desc limit 200`)));
+
+  app.post("/posts/images", async (c) => {
+    const mime = c.req.header("content-type") ?? "";
+    if (!IMAGES.includes(mime)) throw bad("Immagine non supportata: usa JPEG, PNG, GIF o WebP.");
+    if (Number(c.req.header("content-length") ?? 0) > MAX_IMAGE) throw bad("Ogni immagine può pesare al massimo 16 MB.");
+    const image = await c.req.arrayBuffer();
+    if (!image.byteLength || image.byteLength > MAX_IMAGE) throw bad("Ogni immagine può pesare al massimo 16 MB.");
+    const token = await withChannel(deps, (google, t, channel) => google.uploadPostImage(t, channel.channel_id, image, mime));
+    return c.json({ image: await encrypt(token, deps.encryptionKey, "post_image") });
+  });
+
+  app.post("/posts", async (c) => {
+    const b = await json(c);
+    const body = typeof b.text === "string" ? b.text.trim() : "";
+    const images = b.images ?? [];
+    if (!Array.isArray(images) || images.length > 10) throw bad("Un post può avere al massimo 10 immagini.");
+    if (!body && !images.length) throw bad("Scrivi un testo o aggiungi un'immagine.");
+    if (body.length > 10_000) throw bad("Il testo può avere al massimo 10.000 caratteri.");
+    const tokens = await Promise.all(images.map((i) => decrypt(String(i), deps.encryptionKey, "post_image")))
+      .catch(() => { throw bad("Immagini non valide. Selezionale di nuovo."); });
+    const user = c.get("user");
+    const post = await withChannel(deps, (google, t, channel) => google.createPost(t, channel.channel_id, body, tokens));
+    await savePosts(db, [post], user.user_id);
+    await audit(user, "post.create", body.slice(0, 80) || "post con immagini");
+    return c.json({ id: post.id });
+  });
+
+  app.delete("/posts/:id", async (c) => {
+    adminOnly(c.get("user"));
+    const id = c.req.param("id");
+    const [p] = await db.query<{ body: string }>("select body from posts where post_id = $1", [id]);
+    if (!p) throw new ApiError(404, "not_found", "Post non trovato.");
+    await withChannel(deps, (google, t) => google.deletePost(t, id));
+    await db.query("delete from posts where post_id = $1", [id]);
+    await audit(c.get("user"), "post.delete", p.body.slice(0, 80) || "post con immagini");
+    return c.json({ ok: true });
+  });
+
   // ---- Solo amministratore ----
 
   app.get("/admin/settings", async (c) => {
@@ -359,7 +459,16 @@ export function createApp(deps: Deps) {
     return c.json({
       google: g ? { clientId: g.client_id, updatedAt: g.updated_at } : null,
       channel: ch ?? null, redirectUri,
+      channelEmail: (await db.query<{ channel_email: string }>("select channel_email from workspace"))[0]?.channel_email ?? "",
     });
+  });
+
+  app.put("/admin/workspace", async (c) => {
+    const e = channelEmail(await json(c), c.get("user").email);
+    if ((await db.query("select 1 from profiles where email = $1", [e])).length) throw bad("Questa è l'email personale di un socio.");
+    await db.query("update workspace set channel_email = $1", [e]);
+    await audit(c.get("user"), "workspace.email", e);
+    return c.json({ ok: true });
   });
 
   app.put("/admin/google", async (c) => {
@@ -402,6 +511,9 @@ export function createApp(deps: Deps) {
   app.post("/admin/users", async (c) => {
     const b = await json(c);
     const user = { email: email(b), name: text(b, "name", "Nome", 60), password: password(b) };
+    if ((await db.query("select 1 from workspace where channel_email = $1", [user.email])).length) {
+      throw bad("Usa l'email personale del socio, non quella del canale.");
+    }
     const id = await auth.createUser(user.email, user.password);
     try {
       await db.query("insert into profiles (user_id, email, name, role) values ($1, $2, $3, 'collaborator')", [id, user.email, user.name]);

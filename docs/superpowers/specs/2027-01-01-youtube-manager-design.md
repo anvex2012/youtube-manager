@@ -55,3 +55,11 @@ La revoca di un collaboratore ha effetto dalla richiesta successiva.
 ## Scelte lasciate a chi costruisce
 Librerie UI, struttura dei file, grafici, dettagli visivi entro "dark, moderno,
 professionale, minimale".
+
+## Aggiornamento del 2027-01-01, richiesto dall'utente
+Prevale su quanto scritto sopra.
+- Un solo canale, più soci. Pubblicano Shorts e post direttamente, senza approvazione.
+- Accesso: email personale + email del canale; se corrispondono entrambe si chiede la password.
+- macOS solo per l'amministratore, Windows solo per i soci.
+- Scelta di chi costruisce: password personale per ogni socio, per poterne revocare uno solo.
+- Vincolo: l'API dei post è in fase pilota (solo progetti approvati), disponibilità generale prevista nel 2027.

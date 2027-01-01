@@ -76,6 +76,6 @@ serve({ fetch: server.fetch, port: PORT, hostname: "localhost" });
 console.log(`Backend dimostrativo su http://localhost:${PORT}/api
 Email del canale: ${CHANNEL}
 Amministratore:   ${ADMIN.email} / ${ADMIN.password}   (versione Mac)
-Socio:            ${PARTNER.email} / ${PARTNER.password}   (versione Windows: VITE_EDITION=windows npm run tauri dev)
+Socio:            solo email del canale / ${PARTNER.password}   (versione Windows: VITE_EDITION=windows npm run tauri dev)
 Codice di configurazione (con --empty o --first-run): codice-setup
 Client Secret accettato: ${SECRETS.client}`);

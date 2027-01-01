@@ -29,7 +29,7 @@ export interface Settings {
 export interface Post {
   id: string; text: string; images: number; likes: number; comments: number; publishedAt: string; createdBy: string | null;
 }
-export interface Account extends User { email: string | null; active: boolean; createdAt: string }
+export interface Account extends User { active: boolean; createdAt: string }
 export interface AuditEntry { id: number; userName: string; action: string; target: string | null; at: string }
 
 export class ApiError extends Error {
@@ -103,10 +103,13 @@ export const auth = {
       throw e;
     }
   },
-  /** Le due email corrispondono? Solo dopo si chiede la password. */
+  /** Amministratore: le due email corrispondono? Solo dopo si chiede la password. */
   check: (email: string, channelEmail: string) => send("POST", "/auth/check", { email, channelEmail, platform }),
   login: async (email: string, channelEmail: string, password: string) =>
     adopt(await send<Session>("POST", "/auth/login", { email, channelEmail, password, platform })),
+  /** Soci: bastano l'email del canale e la password ricevuta. */
+  loginPartner: async (channelEmail: string, password: string) =>
+    adopt(await send<Session>("POST", "/auth/login", { channelEmail, password, platform })),
   setup: async (body: { code: string; name: string; email: string; channelEmail: string; password: string }) =>
     adopt(await send<Session>("POST", "/setup", { ...body, platform })),
   logout: () => end(""),

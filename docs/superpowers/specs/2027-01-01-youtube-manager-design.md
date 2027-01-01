@@ -59,7 +59,8 @@ professionale, minimale".
 ## Aggiornamento del 2027-01-01, richiesto dall'utente
 Prevale su quanto scritto sopra.
 - Un solo canale, più soci. Pubblicano Shorts e post direttamente, senza approvazione.
-- Accesso: email personale + email del canale; se corrispondono entrambe si chiede la password.
+- Accesso amministratore: email personale + email del canale; se corrispondono entrambe si chiede la password.
+- Accesso soci: email del canale + password, diversa per ogni socio e generata dall'amministratore.
 - macOS solo per l'amministratore, Windows solo per i soci.
 - Scelta di chi costruisce: password personale per ogni socio, per poterne revocare uno solo.
 - Vincolo: l'API dei post è in fase pilota (solo progetti approvati), disponibilità generale prevista nel 2027.

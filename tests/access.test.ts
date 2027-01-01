@@ -83,25 +83,44 @@ describe("accessi", () => {
 
   it("chiede la password solo se entrambe le email corrispondono", async () => {
     const w = await world();
-    await w.addPartner(await w.setup());
-    const check = (b: object) => w.call("POST", "/auth/check", { ...PARTNER, ...b });
+    await w.setup();
+    const check = (b: object) => w.call("POST", "/auth/check", { ...ADMIN, ...b });
     expect((await check({})).status).toBe(200);
-    expect((await check({ email: " SOCIO@example.com " })).status).toBe(200);
+    expect((await check({ email: " ADMIN@example.com " })).status).toBe(200);
     expect((await check({ channelEmail: "altro@example.com" })).status).toBe(401);
     expect((await check({ email: "altro@example.com" })).status).toBe(401);
     // Il login diretto, saltando il primo passaggio, applica le stesse regole.
-    expect((await w.call("POST", "/auth/login", { ...PARTNER, channelEmail: "altro@example.com" })).status).toBe(401);
-    expect((await w.call("POST", "/auth/login", { ...PARTNER, channelEmail: undefined })).status).toBe(400);
+    expect((await w.call("POST", "/auth/login", { ...ADMIN, channelEmail: "altro@example.com" })).status).toBe(401);
+    expect((await w.call("POST", "/auth/login", { ...ADMIN, channelEmail: undefined })).status).toBe(400);
+  });
+
+  it("fa entrare il socio con email del canale e password, riconoscendolo dalla password", async () => {
+    const w = await world();
+    const admin = await w.setup();
+    const { id } = await w.addPartner(admin);
+    const login = (b: object) => w.call("POST", "/auth/login", { ...PARTNER, ...b });
+    expect((await login({ channelEmail: " CANALE@example.com ", password: ` ${PARTNER.password} ` })).data.user).toMatchObject({ id, name: PARTNER.name });
+    expect((await login({ channelEmail: "altro@example.com" })).status).toBe(401);
+    expect((await login({ password: "sbagliata-del-tutto" })).status).toBe(401);
+    expect((await login({ password: undefined })).status).toBe(401);
+    // La password dell'amministratore non apre la versione dei soci.
+    expect((await login({ password: ADMIN.password })).status).toBe(401);
+    // Due soci non possono avere la stessa password.
+    expect((await w.call("POST", "/admin/users", { name: "Altro", password: PARTNER.password }, admin)).status).toBe(400);
+    // Con una nuova password la vecchia smette di funzionare.
+    await w.call("PATCH", `/admin/users/${id}`, { password: "password-rinnovata" }, admin);
+    expect((await login({})).status).toBe(401);
+    expect((await login({ password: "password-rinnovata" })).data.user.id).toBe(id);
+    expect(JSON.stringify(await w.db.query("select * from profiles"))).not.toContain("password-rinnovata");
   });
 
   it("riserva il Mac all'amministratore e Windows ai soci", async () => {
     const w = await world();
     expect((await w.call("POST", "/setup", { ...ADMIN, platform: "windows", code: "codice-setup" })).status).toBe(403);
     await w.addPartner(await w.setup());
-    for (const path of ["/auth/check", "/auth/login"]) {
-      expect((await w.call("POST", path, { ...ADMIN, platform: "windows" })).data.error).toBe("wrong_edition");
-      expect((await w.call("POST", path, { ...PARTNER, platform: "macos" })).data.error).toBe("wrong_edition");
-    }
+    expect((await w.call("POST", "/auth/check", { ...ADMIN, platform: "windows" })).data.error).toBe("wrong_edition");
+    expect((await w.call("POST", "/auth/login", { ...ADMIN, platform: "windows" })).status).toBe(401);
+    expect((await w.call("POST", "/auth/login", { ...PARTNER, platform: "macos" })).status).toBe(400);
     const { refreshToken } = (await w.call("POST", "/auth/login", PARTNER)).data;
     expect((await w.call("POST", "/auth/refresh", { refreshToken, platform: "macos" })).status).toBe(403);
     expect((await w.call("POST", "/auth/refresh", { refreshToken, platform: "windows" })).status).toBe(200);
@@ -111,7 +130,7 @@ describe("accessi", () => {
     const w = await world();
     const admin = await w.setup();
     const first = await w.addPartner(admin);
-    const SECOND = { ...PARTNER, email: "socio2@example.com", password: "password-secondo", name: "Socio 2" };
+    const SECOND = { ...PARTNER, password: "password-secondo", name: "Socio 2" };
     expect((await w.call("POST", "/admin/users", SECOND, admin)).status).toBe(201);
     await w.call("PATCH", `/admin/users/${first.id}`, { active: false }, admin);
     expect((await w.call("POST", "/auth/login", SECOND)).status).toBe(200);
@@ -121,13 +140,12 @@ describe("accessi", () => {
     const w = await world();
     const admin = await w.setup();
     await w.addPartner(admin);
-    for (const channelEmail of [ADMIN.email, PARTNER.email, "non-valida"]) {
+    for (const channelEmail of [ADMIN.email, "non-valida"]) {
       expect((await w.call("PUT", "/admin/workspace", { channelEmail }, admin)).status).toBe(400);
     }
-    expect((await w.call("POST", "/admin/users", { ...PARTNER, email: ADMIN.channelEmail }, admin)).status).toBe(400);
     await w.call("PUT", "/admin/workspace", { channelEmail: "nuovo@example.com" }, admin);
-    expect((await w.call("POST", "/auth/check", PARTNER)).status).toBe(401);
-    expect((await w.call("POST", "/auth/check", { ...PARTNER, channelEmail: "nuovo@example.com" })).status).toBe(200);
+    expect((await w.call("POST", "/auth/login", PARTNER)).status).toBe(401);
+    expect((await w.call("POST", "/auth/login", { ...PARTNER, channelEmail: "nuovo@example.com" })).status).toBe(200);
   });
 
   it("frena i tentativi a raffica per singola connessione", async () => {
@@ -149,15 +167,18 @@ describe("accessi", () => {
     for (const p of ["/admin/users", "/admin/settings", "/admin/audit", "/dashboard"]) await w.call("GET", p, undefined, admin);
     for (const p of ["/dashboard", "/videos", "/posts"]) await w.call("GET", p, undefined, token);
     expect(w.bodies.join()).not.toContain(ADMIN.email);
-    expect(w.bodies.join()).toContain(PARTNER.email);
   });
 
   it("cambia la password solo conoscendo quella attuale", async () => {
     const w = await world();
-    const { token } = await w.addPartner(await w.setup());
-    expect((await w.call("POST", "/me/password", { currentPassword: "no", newPassword: "nuova-password" }, token)).status).toBe(400);
-    expect((await w.call("POST", "/me/password", { currentPassword: PARTNER.password, newPassword: "nuova-password" }, token)).status).toBe(200);
-    expect((await w.call("POST", "/auth/login", PARTNER)).status).toBe(401);
+    const admin = await w.setup();
+    const { token } = await w.addPartner(admin);
+    const change = (currentPassword: string, as: string) => w.call("POST", "/me/password", { currentPassword, newPassword: "nuova-password" }, as);
+    expect((await change("no", admin)).status).toBe(400);
+    expect((await change(ADMIN.password, admin)).status).toBe(200);
+    expect((await w.call("POST", "/auth/login", ADMIN)).status).toBe(401);
+    // La password dei soci la genera solo l'amministratore.
+    expect((await change(PARTNER.password, token)).status).toBe(403);
   });
 
   it("attiva RLS su tutte le tabelle", async () => {

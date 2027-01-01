@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { decrypt, encrypt, randomToken, safeEqual, sha256 } from "./crypto.ts";
+import { decrypt, encrypt, fingerprint, randomToken, safeEqual, sha256 } from "./crypto.ts";
 import { GoogleClient, SCOPES, type VideoMeta } from "./google.ts";
 import { HOME, PRIVACY } from "./pages.ts";
 import { loadConfig, savePosts, saveVideos, syncChannel, withChannel } from "./sync.ts";
@@ -137,11 +137,23 @@ export function createApp(deps: Deps) {
     }
   };
 
-  /** Primo passaggio: email personale ed email del canale devono corrispondere entrambe. */
+  const loginKey = (password: string) => fingerprint(password, deps.encryptionKey, "login");
+
+  /** Soci: email del canale e password. La password è diversa per ognuno e dice anche chi è. */
+  const loginPartner = async (b: Body) => {
+    const secret = String(b.password ?? "").trim();
+    const [p] = await db.query<Profile>(`
+      select p.user_id, p.email, p.name, p.role, p.active from profiles p join workspace w on w.channel_email = $2
+      where p.login_key = $1 and p.role = 'collaborator' and p.active`, [await loginKey(secret), email(b, "channelEmail")]);
+    const session = p ? await auth.login(p.email, secret) : null;
+    return await openSession(session, b.platform, "Email del canale o password errata.");
+  };
+
+  /** Amministratore, primo passaggio: email personale ed email del canale devono corrispondere entrambe. */
   const identify = async (b: Body): Promise<Profile> => {
     const [p] = await db.query<Profile>(`
       select p.user_id, p.email, p.name, p.role, p.active from profiles p join workspace w on w.channel_email = $2
-      where p.email = $1 and p.active`, [email(b), email(b, "channelEmail")]);
+      where p.email = $1 and p.role = 'admin' and p.active`, [email(b), email(b, "channelEmail")]);
     if (!p) throw new ApiError(401, "no_match", "Le due email non corrispondono a nessun accesso.");
     checkEdition(p, b.platform);
     return p;
@@ -194,6 +206,7 @@ export function createApp(deps: Deps) {
 
   app.post("/auth/login", (c) => guarded(c, async () => {
     const b = await json(c);
+    if (b.platform === "windows") return c.json(await loginPartner(b));
     // Le email si ricontrollano qui: il primo passaggio da solo non autorizza nulla.
     const p = await identify(b);
     return c.json(await openSession(await auth.login(p.email, String(b.password ?? "")), b.platform, "Password errata."));
@@ -277,6 +290,8 @@ export function createApp(deps: Deps) {
   app.post("/me/password", async (c) => {
     const b = await json(c);
     const user = c.get("user");
+    // La password di un socio lo identifica: la genera solo l'amministratore, così resta unica.
+    adminOnly(user);
     const next = password(b, "newPassword");
     if (!(await auth.login(user.email, String(b.currentPassword ?? "")))) throw bad("La password attuale non è corretta.");
     await auth.setPassword(user.user_id, next);
@@ -475,7 +490,6 @@ export function createApp(deps: Deps) {
 
   app.put("/admin/workspace", async (c) => {
     const e = channelEmail(await json(c), c.get("user").email);
-    if ((await db.query("select 1 from profiles where email = $1", [e])).length) throw bad("Questa è l'email personale di un socio.");
     await db.query("update workspace set channel_email = $1", [e]);
     await audit(c.get("user"), "workspace.email", e);
     return c.json({ ok: true });
@@ -516,17 +530,22 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/admin/users", async (c) => c.json(await db.query(
-    `select user_id as id, name, case when role = 'admin' then null else email end as email, role, active, created_at as "createdAt" from profiles order by role, created_at`)));
+    `select user_id as id, name, role, active, created_at as "createdAt" from profiles order by role, created_at`)));
+
+  const uniqueKey = async (password: string) => {
+    const key = await loginKey(password);
+    if ((await db.query("select 1 from profiles where login_key = $1", [key])).length) throw bad("Password già in uso: generane un'altra.");
+    return key;
+  };
 
   app.post("/admin/users", async (c) => {
     const b = await json(c);
-    const user = { email: email(b), name: text(b, "name", "Nome", 60), password: password(b) };
-    if ((await db.query("select 1 from workspace where channel_email = $1", [user.email])).length) {
-      throw bad("Usa l'email personale del socio, non quella del canale.");
-    }
+    // Il servizio di accesso richiede un'email per ogni account: per i soci è interna e non riceve posta.
+    const user = { email: `socio-${crypto.randomUUID()}@soci.invalid`, name: text(b, "name", "Nome", 60), password: password(b) };
+    const key = await uniqueKey(user.password);
     const id = await auth.createUser(user.email, user.password);
     try {
-      await db.query("insert into profiles (user_id, email, name, role) values ($1, $2, $3, 'collaborator')", [id, user.email, user.name]);
+      await db.query("insert into profiles (user_id, email, name, role, login_key) values ($1, $2, $3, 'collaborator', $4)", [id, user.email, user.name, key]);
     } catch (e) {
       await auth.deleteUser(id);
       throw e;
@@ -542,7 +561,10 @@ export function createApp(deps: Deps) {
     if (!target) throw new ApiError(404, "not_found", "Account non trovato.");
     if (target.role === "admin") throw bad("L'account amministratore non può essere modificato da qui.");
     if (b.password !== undefined) {
-      await auth.setPassword(id, password(b));
+      const next = password(b);
+      const key = await uniqueKey(next);
+      await auth.setPassword(id, next);
+      await db.query("update profiles set login_key = $2 where user_id = $1", [id, key]);
       await audit(c.get("user"), "user.password", target.name);
     }
     if (typeof b.active === "boolean" && b.active !== target.active) {

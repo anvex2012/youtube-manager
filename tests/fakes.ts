@@ -7,7 +7,9 @@ import { ApiError, type AuthProvider, type Db, type Deps, type Session } from ".
 
 export async function memoryDb(): Promise<Db> {
   const pg = new PGlite();
-  await pg.exec(readFileSync(new URL("../supabase/migrations/20270101000000_init.sql", import.meta.url), "utf8"));
+  for (const f of ["20270101000000_init", "20270101000200_partner_login"]) {
+    await pg.exec(readFileSync(new URL(`../supabase/migrations/${f}.sql`, import.meta.url), "utf8"));
+  }
   return { query: async <T>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows };
 }
 
@@ -155,7 +157,7 @@ export class FakeGoogle {
 
 export const CHANNEL = "canale@example.com";
 export const ADMIN = { email: "admin@example.com", channelEmail: CHANNEL, platform: "macos", password: "password-admin", name: "Admin" };
-export const PARTNER = { email: "socio@example.com", channelEmail: CHANNEL, platform: "windows", password: "password-socio", name: "Socio" };
+export const PARTNER = { channelEmail: CHANNEL, platform: "windows", password: "password-socio", name: "Socio" };
 
 export async function world(over: Partial<Deps> = {}) {
   const google = new FakeGoogle();

@@ -23,10 +23,22 @@ function newPassword(): string {
   return out.join("");
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+/** Messaggio pronto da inviare al socio: download e dati di accesso. */
+const invite = (channelEmail: string, password: string) => `YouTube Manager: il tuo accesso
+
+1. Scarica il file .exe da https://github.com/anvex2012/youtube-manager/releases/latest e aprilo sul PC Windows.
+   Se Windows mostra un avviso, premi "Ulteriori informazioni" e poi "Esegui comunque".
+2. Apri YouTube Manager Soci e inserisci:
+   Email del canale: ${channelEmail}
+   Password: ${password}
+3. Premi Accedi. Non devi entrare in Google.
+
+La password è solo tua: non condividerla.`;
+
+function CopyButton({ text, label, children = "Copia" }: { text: string; label: string; children?: string }) {
   const [ok, setOk] = useState(false);
   return <Button onClick={async () => { await navigator.clipboard.writeText(text); setOk(true); setTimeout(() => setOk(false), 2000); }} aria-label={label}>
-    {ok ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}{ok ? "Copiato" : "Copia"}</Button>;
+    {ok ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}{ok ? "Copiato" : children}</Button>;
 }
 
 function Channel({ data }: { data: Data }) {
@@ -111,7 +123,7 @@ function ChannelEmail({ data }: { data: Data }) {
   });
   return (
     <section className="setting">
-      <div><h2>Email del canale</h2><p className="muted">Uguale per tutti. All'accesso si inserisce insieme all'email personale; solo se corrispondono entrambe viene chiesta la password.</p></div>
+      <div><h2>Email del canale</h2><p className="muted">I soci la inseriscono insieme alla loro password. Tu la inserisci insieme alla tua email personale.</p></div>
       <div>
         {save.error && <Notice>{message(save.error)}</Notice>}
         <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
@@ -127,14 +139,14 @@ function ChannelEmail({ data }: { data: Data }) {
 function Accounts({ channelEmail }: { channelEmail: string }) {
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["users"], queryFn: () => api<Account[]>("GET", "/admin/users") });
-  const [dialog, setDialog] = useState<{ kind: "new" } | { kind: "password" | "revoke"; user: Account } | { kind: "created"; email: string; password: string } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "new" } | { kind: "password" | "revoke"; user: Account } | { kind: "created"; name: string; password: string } | null>(null);
   const done = (next: typeof dialog) => () => { setDialog(next); return client.invalidateQueries({ queryKey: ["users"] }); };
   const create = useMutation({
-    mutationFn: async (b: { name: string; email: string }) => { const password = newPassword(); await api("POST", "/admin/users", { ...b, password }); return { email: b.email, password }; },
+    mutationFn: async (name: string) => { const password = newPassword(); await api("POST", "/admin/users", { name, password }); return { name, password }; },
     onSuccess: (r) => done({ kind: "created", ...r })(),
   });
   const reset = useMutation({
-    mutationFn: async (u: Account) => { const password = newPassword(); await api("PATCH", `/admin/users/${u.id}`, { password }); return { email: u.email ?? "", password }; },
+    mutationFn: async (u: Account) => { const password = newPassword(); await api("PATCH", `/admin/users/${u.id}`, { password }); return { name: u.name, password }; },
     onSuccess: (r) => done({ kind: "created", ...r })(),
   });
   const active = useMutation({ mutationFn: (b: { id: string; active: boolean }) => api("PATCH", `/admin/users/${b.id}`, { active: b.active }), onSuccess: done(null) });
@@ -147,7 +159,7 @@ function Accounts({ channelEmail }: { channelEmail: string }) {
         <ul className="accounts">
           {q.data?.map((u) => (
             <li key={u.id}>
-              <div><strong>{u.name}</strong>{u.email && <small>{u.email}</small>}</div>
+              <div><strong>{u.name}</strong></div>
               <span className={`status ${u.active ? "public" : "private"}`}>{u.role === "admin" ? "Amministratore" : u.active ? "Socio" : "Accesso revocato"}</span>
               {u.role !== "admin" && <div className="row">
                 {u.active && <Button kind="ghost" onClick={() => setDialog({ kind: "password", user: u })}>Nuova password</Button>}
@@ -161,21 +173,19 @@ function Accounts({ channelEmail }: { channelEmail: string }) {
       </div>
       {dialog?.kind === "new" && (
         <Dialog title="Aggiungi socio" onClose={close}>
-          <form onSubmit={(e) => { e.preventDefault(); const v = values(e); create.mutate({ name: v.name, email: v.email }); }}>
+          <form onSubmit={(e) => { e.preventDefault(); create.mutate(values(e).name); }}>
             {create.error && <Notice>{message(create.error)}</Notice>}
-            <Field label="Nome" name="name" required maxLength={60} autoFocus />
-            <Field label="Email personale del socio" name="email" type="email" required hint="Serve solo per accedere a YouTube Manager." />
+            <Field label="Nome" name="name" required maxLength={60} autoFocus hint="Serve a te per riconoscerlo. La password viene creata da sola." />
             <footer><Button onClick={close}>Annulla</Button><Button kind="primary" type="submit" busy={create.isPending}>Crea account</Button></footer>
           </form>
         </Dialog>
       )}
       {dialog?.kind === "created" && (
-        <Dialog title="Credenziali di accesso" onClose={close}>
-          <p>Comunicale in modo sicuro: la password non sarà più visibile. Dopo l'accesso potrà cambiarla dal proprio nome in basso a sinistra.</p>
-          <div className="field"><span className="label">Email personale</span><code>{dialog.email}</code></div>
+        <Dialog title={`Accesso di ${dialog.name}`} onClose={close}>
+          <p>Copia il messaggio e mandaglielo in privato: la password non sarà più visibile. Vale solo per lui o lei, non darla ad altri.</p>
           <div className="field"><span className="label">Email del canale</span><code>{channelEmail}</code></div>
           <div className="field"><span className="label">Password</span><div className="copy"><code>{dialog.password}</code><CopyButton text={dialog.password} label="Copia password" /></div></div>
-          <footer><Button kind="primary" onClick={close}>Fatto</Button></footer>
+          <footer><CopyButton text={invite(channelEmail, dialog.password)} label="Copia messaggio per il socio">Copia messaggio</CopyButton><Button kind="primary" onClick={close}>Fatto</Button></footer>
         </Dialog>
       )}
       {dialog?.kind === "password" && (

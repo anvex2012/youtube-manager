@@ -44,6 +44,12 @@ export async function sha256(text: string): Promise<string> {
   return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text))));
 }
 
+/** Impronta con chiave: senza ENCRYPTION_KEY non si può ricavare né provare a indovinare il testo. */
+export async function fingerprint(text: string, key: string, context: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", fromBase64(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(`${context}:${text}`))));
+}
+
 /** Confronto che non rivela, dal tempo impiegato, quanti caratteri coincidono. */
 export async function safeEqual(a: string, b: string): Promise<boolean> {
   const [x, y] = await Promise.all([sha256(a), sha256(b)]);

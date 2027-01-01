@@ -11,10 +11,12 @@ account; per un altro canale segui *Messa in funzione* e crea i tuoi installer.
 
 ## Accesso
 
+**Soci (Windows):** email del canale e password ricevuta dall'amministratore. Ogni socio ha la sua: lo identifica e si può
+revocare da sola.
+
+**Amministratore (Mac):**
 1. Si inseriscono l'email personale e l'email del canale.
 2. Solo se corrispondono entrambe viene chiesta la password di YouTube Manager (mai quella di Google).
-
-L'email del canale è uguale per tutti; la password è personale, così si può revocare un solo socio.
 
 ## Prova senza configurare nulla
 
@@ -57,7 +59,7 @@ Gli installer non sono firmati con certificati a pagamento. Al primo avvio su Ma
 ### 4. Primo accesso
 1. Apri l'app sul Mac e crea l'account amministratore con il `SETUP_CODE`, indicando le due email.
 2. In *Impostazioni* salva Client ID e Client Secret, poi collega il canale.
-3. Aggiungi ogni socio con la sua email personale e comunicagli email del canale e password generata.
+3. Aggiungi ogni socio con il suo nome e mandagli il messaggio già pronto (**Copia messaggio**).
 
 ## Post
 

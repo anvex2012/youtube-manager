@@ -20,6 +20,7 @@ export function Login({ setup, reason, onUser }: { setup: boolean; reason: strin
     setError("");
     try {
       if (setup) onUser(await auth.setup({ code: f.code.trim(), name: f.name, email, channelEmail, password: f.password }));
+      else if (!admin) onUser(await auth.loginPartner(channelEmail, f.password));
       else if (matched) onUser(await auth.login(email, channelEmail, f.password));
       else { await auth.check(email, channelEmail); setMatched(true); setBusy(false); }
     } catch (err) {
@@ -38,6 +39,7 @@ export function Login({ setup, reason, onUser }: { setup: boolean; reason: strin
         <Mark />
         <h1>{setup ? "Crea l'account amministratore" : admin ? "Accesso amministratore" : "Accesso soci"}</h1>
         <p className="muted">{setup ? "Serve una sola volta. Il codice è quello impostato nel backend (SETUP_CODE)."
+          : !admin ? "Inserisci l'email del canale e la password che hai ricevuto."
           : matched ? "Email riconosciute. Inserisci la password di YouTube Manager, non quella di Google."
             : "Inserisci la tua email personale e quella del canale su cui si pubblica."}</p>
         {error && <Notice>{error}</Notice>}
@@ -48,15 +50,15 @@ export function Login({ setup, reason, onUser }: { setup: boolean; reason: strin
             <Button kind="ghost" onClick={() => { setMatched(false); setError(""); }}>Cambia</Button></div>
         ) : (
           <>
-            <Field label="Email personale" type="email" required autoFocus={!setup} autoComplete="username"
-              value={email} onChange={(e) => setEmail(e.target.value)} />
-            <Field label="Email del canale" type="email" required autoComplete="off"
+            {admin && <Field label="Email personale" type="email" required autoFocus={!setup} autoComplete="username"
+              value={email} onChange={(e) => setEmail(e.target.value)} />}
+            <Field label="Email del canale" type="email" required autoFocus={!admin} autoComplete={admin ? "off" : "username"}
               value={channelEmail} onChange={(e) => setChannelEmail(e.target.value)} />
           </>
         )}
-        {(setup || matched) && <Field key="password" label="Password" name="password" type="password" required autoFocus={matched} minLength={setup ? 10 : undefined}
+        {(setup || matched || !admin) && <Field key="password" label="Password" name="password" type="password" required autoFocus={matched} minLength={setup ? 10 : undefined}
           autoComplete={setup ? "new-password" : "current-password"} hint={setup ? "Almeno 10 caratteri" : undefined} />}
-        <Button kind="primary" type="submit" busy={busy}>{setup ? "Crea account" : matched ? "Accedi" : "Continua"}</Button>
+        <Button kind="primary" type="submit" busy={busy}>{setup ? "Crea account" : matched || !admin ? "Accedi" : "Continua"}</Button>
       </form>
     </main>
   );

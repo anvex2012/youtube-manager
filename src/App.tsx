@@ -21,7 +21,7 @@ function AccountDialog({ user, onClose }: { user: User; onClose: () => void }) {
   const save = useMutation({ mutationFn: (b: unknown) => api("POST", "/me/password", b), onSuccess: onClose });
   return (
     <Dialog title={user.name} onClose={onClose}>
-      <p className="muted">{user.role === "admin" ? "Amministratore" : "Socio"}</p>
+      <p className="muted">Amministratore</p>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate(Object.fromEntries(new FormData(e.currentTarget))); }}>
         {save.error && <Notice>{message(save.error)}</Notice>}
         <Field label="Password attuale" name="currentPassword" type="password" required autoComplete="current-password" />
@@ -54,8 +54,10 @@ function Shell({ user }: { user: User }) {
           ))}
         </nav>
         <div className="me">
-          <button type="button" onClick={() => setAccount(true)}><strong>{user.name}</strong><small>{admin ? "Amministratore" : "Socio"}</small></button>
-          <button type="button" className="icon avatar" aria-label={`Account di ${user.name}`} title={user.name} onClick={() => setAccount(true)}><UserRound size={16} /></button>
+          {admin ? <>
+            <button type="button" onClick={() => setAccount(true)}><strong>{user.name}</strong><small>Amministratore</small></button>
+            <button type="button" className="icon avatar" aria-label={`Account di ${user.name}`} title={user.name} onClick={() => setAccount(true)}><UserRound size={16} /></button>
+          </> : <div className="who"><strong>{user.name}</strong><small>Socio</small></div>}
           <button type="button" className="icon" aria-label="Esci" title={progress !== null ? "Attendi la fine dell'upload" : "Esci"} disabled={progress !== null} onClick={() => auth.logout()}><LogOut size={16} /></button>
         </div>
       </aside>
